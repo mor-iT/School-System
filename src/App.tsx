@@ -993,10 +993,10 @@ export default function App() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center">
-        <RefreshCw className="w-10 h-10 text-blue-700 animate-spin mb-4" />
-        <h2 className="text-base font-black text-slate-800">جاري تجهيز البوابة الأكاديمية...</h2>
-        <p className="text-xs text-slate-500 mt-1">التحقق الآمن من جلسة المستخدم</p>
+      <div className="min-h-screen bg-[#FAF8F3] flex flex-col items-center justify-center p-6 text-center">
+        <RefreshCw className="w-10 h-10 text-[#0E3B33] animate-spin mb-4" />
+        <h2 className="text-base font-semibold text-[#1E2A27]">جاري تجهيز البوابة الأكاديمية...</h2>
+        <p className="text-xs text-[#5B6B66] mt-1">التحقق الآمن من جلسة المستخدم</p>
       </div>
     );
   }
@@ -1012,75 +1012,70 @@ export default function App() {
       : userRole === "director"
       ? DEFAULT_DIRECTOR_AVATAR
       : DEFAULT_STUDENT_AVATAR;
+  const isLoginScreen = (userRole === null || !currentUser) && !viewingPublicGames;
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col" id="app-root">
-      {/* Persistent Top Header */}
-      <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-50 print:hidden">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex flex-col sm:flex-row justify-between items-center gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl overflow-hidden bg-white flex items-center justify-center border border-slate-700 shrink-0">
-              <img
-                src={headerLogo}
-                alt="Logo"
-                className="w-full h-full object-cover"
-                referrerPolicy="no-referrer"
-              />
+    <div
+      className={`min-h-screen flex flex-col ${isLoginScreen ? "bg-[#FAF8F3]" : "bg-slate-50"}`}
+      id="app-root"
+    >
+      {/* Persistent Top Header (Hidden on full-bleed Login Portal) */}
+      {!isLoginScreen && (
+        <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-50 print:hidden">
+          <div className="max-w-6xl mx-auto px-4 py-3 flex flex-col sm:flex-row justify-between items-center gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl overflow-hidden bg-white flex items-center justify-center border border-slate-700 shrink-0">
+                <img
+                  src={headerLogo}
+                  alt="Logo"
+                  className="w-full h-full object-cover"
+                  referrerPolicy="no-referrer"
+                />
+              </div>
+              <div className="text-right">
+                <h1 className="text-xs font-black text-white">{activeSettings.school_name_ar}</h1>
+                <p className="text-[10px] text-slate-400 mt-0.5">
+                  البوابة الأكاديمية والتربوية الشاملة والموحدة
+                </p>
+              </div>
             </div>
-            <div className="text-right">
-              <h1 className="text-xs font-black text-white">{activeSettings.school_name_ar}</h1>
-              <p className="text-[10px] text-slate-400 mt-0.5">
-                البوابة الأكاديمية والتربوية الشاملة والموحدة
-              </p>
-            </div>
-          </div>
 
-          <div className="flex items-center gap-3">
-            {currentUser && userRole ? (
-              <div className="flex items-center gap-2 bg-slate-800 py-1.5 px-3 rounded-xl border border-slate-700">
-                <div className="w-5 h-5 rounded-full overflow-hidden shrink-0 border border-slate-600">
-                  <img
-                    src={sanitizeImageUrl(currentUser.avatar, userAvatarFallback)}
-                    alt=""
-                    className="w-full h-full object-cover"
-                    referrerPolicy="no-referrer"
-                  />
+            <div className="flex items-center gap-3">
+              {currentUser && userRole ? (
+                <div className="flex items-center gap-2 bg-slate-800 py-1.5 px-3 rounded-xl border border-slate-700">
+                  <div className="w-5 h-5 rounded-full overflow-hidden shrink-0 border border-slate-600">
+                    <img
+                      src={sanitizeImageUrl(currentUser.avatar, userAvatarFallback)}
+                      alt=""
+                      className="w-full h-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  </div>
+                  <span className="text-[11px] font-bold text-slate-200">
+                    {currentUser.name} (
+                    {userRole === "student" ? "طالب" : userRole === "teacher" ? "أستاذ" : "مدير"})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="text-[10px] text-red-400 hover:text-red-300 font-bold border-r border-slate-700 pr-2 mr-1"
+                  >
+                    تسجيل الخروج
+                  </button>
                 </div>
-                <span className="text-[11px] font-bold text-slate-200">
-                  {currentUser.name} (
-                  {userRole === "student" ? "طالب" : userRole === "teacher" ? "أستاذ" : "مدير"})
-                </span>
+              ) : (
                 <button
                   type="button"
-                  onClick={handleLogout}
-                  className="text-[10px] text-red-400 hover:text-red-300 font-bold border-r border-slate-700 pr-2 mr-1"
+                  onClick={() => setViewingPublicGames(false)}
+                  className="bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold px-3.5 py-1.5 rounded-xl transition cursor-pointer"
                 >
-                  تسجيل الخروج
+                  تسجيل الدخول
                 </button>
-              </div>
-            ) : viewingPublicGames ? (
-              <button
-                type="button"
-                onClick={() => setViewingPublicGames(false)}
-                className="bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold px-3.5 py-1.5 rounded-xl transition cursor-pointer"
-              >
-                تسجيل الدخول
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setViewingPublicGames(true);
-                  loadPublicPortal();
-                }}
-                className="bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-black px-3.5 py-1.5 rounded-xl transition cursor-pointer"
-              >
-                بوابة المسابقات والألعاب
-              </button>
-            )}
+              )}
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* Action feedback toast */}
       {flashMsg && (

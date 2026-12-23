@@ -1,18 +1,35 @@
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;500;600;700;800;900&family=Tajawal:wght@300;400;500;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&family=Cairo:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Cairo", "Tajawal", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans Arabic", "Cairo", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Official Al-Imamain Al-Jawadain School Portal Palette */
+  --color-deep-emerald: #0E3B33;
+  --color-forest-sage: #195348;
+  --color-emerald-tint: #244E45;
+  --color-emerald-soft: #BFECE0;
+  --color-antique-gold: #C8963E;
+  --color-gold-soft: #FFEEDA;
+  --color-alabaster-ivory: #FAF8F3;
+  --color-surface-warm: #F2F1EC;
+  --color-charcoal-slate: #1E2A27;
+  --color-muted-sage-gray: #5B6B66;
+  --color-outline-warm: #E4E2DD;
+  --color-outline-strong: #C8C6C2;
+  --color-portal-error: #BA1A1A;
 }
 
 body {
   font-family: var(--font-sans);
   direction: rtl;
   text-align: right;
-  background-color: #f8fafc;
-  color: #1e293b;
+  background-color: #FAF8F3;
+  color: #1E2A27;
   overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 /* Custom Scrollbar for sleek UI */
@@ -24,10 +41,9 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #C8C6C2;
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #5B6B66;
 }
-
