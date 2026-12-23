@@ -1,0 +1,955 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user role mapping stored in Firestore for strict RBAC.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "role": {
+          "type": "string",
+          "enum": ["director", "teacher", "student"]
+        },
+        "linkedEntityId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inviteId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "RoleInvite": {
+      "title": "RoleInvite",
+      "description": "Director-issued pre-authorization mapping a hashed email to a teacher or student role.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["teacher", "student"]
+        },
+        "linkedEntityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "email", "role", "linkedEntityId", "displayName", "createdAt"]
+    },
+    "SchoolSettings": {
+      "title": "SchoolSettings",
+      "description": "Global school branding and Bologna attendance alert thresholds.",
+      "type": "object",
+      "properties": {
+        "school_name_ar": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "school_name_en": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "logo_path": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^https?://"
+        },
+        "alert_percent_1": {
+          "type": "number"
+        },
+        "alert_percent_2": {
+          "type": "number"
+        },
+        "alert_percent_3": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["school_name_ar", "school_name_en", "logo_path", "alert_percent_1", "alert_percent_2", "alert_percent_3", "updatedAt"]
+    },
+    "ClassEntity": {
+      "title": "ClassEntity",
+      "description": "Academic class/grade entity.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["boys", "girls"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "gender", "createdAt"]
+    },
+    "SubjectEntity": {
+      "title": "SubjectEntity",
+      "description": "Academic subject linked to a parent class.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "classId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "classId", "createdAt"]
+    },
+    "ClassSession": {
+      "title": "ClassSession",
+      "description": "Weekly timetable session.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "subjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "room": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "startTime": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "day": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "subject", "subjectId", "teacherName", "room", "startTime", "durationMinutes", "day", "isActive", "createdAt"]
+    },
+    "StudentPublic": {
+      "title": "StudentPublic",
+      "description": "Non-PII student academic profile (PII isolated in private subcollection).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "nickname": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "gradeLevel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "avatar": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^https?://"
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female"]
+        },
+        "gamePoints": {
+          "type": "number"
+        },
+        "gameLevel": {
+          "type": "number"
+        },
+        "currentRank": {
+          "type": "number"
+        },
+        "attendancePercentage": {
+          "type": "number"
+        },
+        "absentDaysCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "gradeLevel", "avatar", "gender", "gamePoints", "gameLevel", "currentRank", "createdAt", "updatedAt"]
+    },
+    "StudentPrivate": {
+      "title": "StudentPrivate",
+      "description": "Isolated student PII (email, phone, birthDate, home address). Never stores plaintext passwords.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "phoneNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "birthDate": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "alley": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "street": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "houseNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "updatedAt"]
+    },
+    "TeacherPublic": {
+      "title": "TeacherPublic",
+      "description": "Non-PII teacher academic profile.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "avatar": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^https?://"
+        },
+        "assignedClasses": {
+          "type": "array"
+        },
+        "subjectsList": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "subject", "avatar", "assignedClasses", "subjectsList", "createdAt", "updatedAt"]
+    },
+    "TeacherPrivate": {
+      "title": "TeacherPrivate",
+      "description": "Isolated teacher contact PII.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Deterministic student attendance record keyed by {date}_{subjectId}_{studentId}.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "classId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "subjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["present", "late", "absent"]
+        },
+        "teacherName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "recordedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "studentId", "subjectId", "date", "status", "teacherName", "recordedByUid", "createdAt", "updatedAt"]
+    },
+    "GradeRecord": {
+      "title": "GradeRecord",
+      "description": "Deterministic student grade record keyed by {studentId}_{subjectId}_{examType}.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examType": {
+          "type": "string",
+          "enum": ["daily", "monthly", "final", "course_work"]
+        },
+        "score": {
+          "type": "number"
+        },
+        "recordedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "studentId", "subjectId", "examType", "score", "recordedByUid", "createdAt", "updatedAt"]
+    },
+    "Assignment": {
+      "title": "Assignment",
+      "description": "Homework assignment published by teachers or directors.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "subjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "colorType": {
+          "type": "string",
+          "enum": ["red", "yellow", "blue"]
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "subject", "subjectId", "dueDate", "colorType", "createdByUid", "createdAt"]
+    },
+    "AssignmentCompletion": {
+      "title": "AssignmentCompletion",
+      "description": "Per-student assignment completion record keyed by {assignmentId}_{studentId}.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assignmentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isCompleted": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "assignmentId", "studentId", "studentUid", "isCompleted", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "School-wide or class-targeted announcement.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "sender": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "classId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "subjectId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "content", "date", "sender", "createdByUid", "createdAt"]
+    },
+    "CustomChallenge": {
+      "title": "CustomChallenge",
+      "description": "Director-authored educational game challenge.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "pointsPerQuestion": {
+          "type": "number"
+        },
+        "timePerQuestion": {
+          "type": "number"
+        },
+        "questionsCount": {
+          "type": "number"
+        },
+        "iconType": {
+          "type": "string",
+          "enum": ["brain", "code", "science", "math", "trophy"]
+        },
+        "badgeText": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "allowMultipleAttempts": {
+          "type": "boolean"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "school_only"]
+        },
+        "colorTheme": {
+          "type": "string",
+          "enum": ["amber", "blue", "emerald", "purple", "rose"]
+        },
+        "questions": {
+          "type": "array"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "description", "pointsPerQuestion", "timePerQuestion", "questionsCount", "iconType", "badgeText", "allowMultipleAttempts", "visibility", "colorTheme", "questions", "createdByUid", "createdAt"]
+    },
+    "GamePlayRecord": {
+      "title": "GamePlayRecord",
+      "description": "Record of a student completing a game challenge.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "studentAvatar": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^https?://"
+        },
+        "score": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "gameId", "studentId", "studentUid", "studentName", "studentAvatar", "score", "date", "createdAt"]
+    },
+    "PublicGameRecord": {
+      "title": "PublicGameRecord",
+      "description": "Public competition leaderboard entry supporting verified school students and external guests with zero PII.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "playerAvatar": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^https?://"
+        },
+        "playerType": {
+          "type": "string",
+          "enum": ["school", "guest"]
+        },
+        "playerNote": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "score": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "number"
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "gameId", "playerId", "playerUid", "playerName", "playerAvatar", "playerType", "score", "correctCount", "totalQuestions", "date", "createdAt"]
+    },
+    "MonthlyChampion": {
+      "title": "MonthlyChampion",
+      "description": "Archived monthly game leaderboard champion record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "monthName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "year": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "champion": {
+          "type": "object"
+        },
+        "runnerUp": {
+          "type": "object"
+        },
+        "thirdPlace": {
+          "type": "object"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "monthName", "year", "date", "champion", "createdByUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/role_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/RoleInvite" },
+      "description": "Director-issued pre-authorization invites for teacher/student Google Sign-In."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "RBAC user role profiles keyed by Firebase Auth UID."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SchoolSettings" },
+      "description": "School branding and Bologna alert percentages."
+    },
+    "/classes/{classId}": {
+      "schema": { "$ref": "#/entities/ClassEntity" },
+      "description": "Academic classes."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/SubjectEntity" },
+      "description": "Academic subjects belonging to classes."
+    },
+    "/class_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ClassSession" },
+      "description": "Weekly timetable sessions."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentPublic" },
+      "description": "Non-PII student records."
+    },
+    "/students/{studentId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/StudentPrivate" },
+      "description": "Isolated student PII (email, phone, address, birthDate)."
+    },
+    "/teachers/{teacherId}": {
+      "schema": { "$ref": "#/entities/TeacherPublic" },
+      "description": "Non-PII teacher profiles."
+    },
+    "/teachers/{teacherId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/TeacherPrivate" },
+      "description": "Isolated teacher contact PII."
+    },
+    "/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Deterministic student attendance records."
+    },
+    "/grades/{gradeId}": {
+      "schema": { "$ref": "#/entities/GradeRecord" },
+      "description": "Deterministic student grade records."
+    },
+    "/assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/Assignment" },
+      "description": "Homework assignments."
+    },
+    "/assignment_completions/{completionId}": {
+      "schema": { "$ref": "#/entities/AssignmentCompletion" },
+      "description": "Per-student assignment completion flags."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "School and class announcements."
+    },
+    "/custom_challenges/{challengeId}": {
+      "schema": { "$ref": "#/entities/CustomChallenge" },
+      "description": "Director-created educational game challenges."
+    },
+    "/game_play_records/{recordId}": {
+      "schema": { "$ref": "#/entities/GamePlayRecord" },
+      "description": "Student game play records."
+    },
+    "/public_game_records/{recordId}": {
+      "schema": { "$ref": "#/entities/PublicGameRecord" },
+      "description": "Public competition scores for both verified school students and external guests."
+    },
+    "/monthly_champions/{championId}": {
+      "schema": { "$ref": "#/entities/MonthlyChampion" },
+      "description": "Archived monthly game champions."
+    }
+  }
+}
