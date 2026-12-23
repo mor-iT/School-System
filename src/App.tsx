@@ -46,6 +46,10 @@ import {
   fsDeleteStudent,
   fsAddTeacher,
   fsDeleteTeacher,
+  fsAddDirector,
+  fsDeleteDirector,
+  fsSyncAllRoleInvites,
+  InviteSyncReport,
   fsSaveBulkAttendance,
   fsSaveGrade,
   fsDeleteGrade,
@@ -661,6 +665,109 @@ export default function App() {
     }
   };
 
+  const handleAddDirector = async (directorInput: {
+    name: string;
+    email: string;
+    password?: string;
+  }) => {
+    try {
+      let created: Director;
+      if (sessionMode === "firebase") {
+        created = await fsAddDirector({
+          name: directorInput.name,
+          email: directorInput.email,
+        });
+      } else {
+        created = await serverRequest("/api/directors", {
+          method: "POST",
+          body: JSON.stringify(directorInput),
+        });
+      }
+      setData((prev) => ({
+        ...prev,
+        directors: [...(prev.directors || []).filter((d) => d.id !== created.id), created],
+      }));
+      triggerFlashMessage(`تمت إضافة المدير (${created.name}) ومنحه صلاحيات الإدارة بنجاح.`);
+    } catch (err: any) {
+      const msg = err?.message || "تعذر إضافة حساب المدير.";
+      triggerFlashMessage(msg);
+      throw new Error(msg);
+    }
+  };
+
+  const handleDeleteDirector = async (id: string) => {
+    const target = (data.directors || []).find((d) => d.id === id);
+    try {
+      if (sessionMode === "firebase") {
+        await fsDeleteDirector(id, target?.email || "");
+      } else {
+        await serverRequest(`/api/directors/${id}`, { method: "DELETE" });
+      }
+      setData((prev) => ({
+        ...prev,
+        directors: (prev.directors || []).filter((d) => d.id !== id),
+      }));
+      triggerFlashMessage("تم حذف حساب المدير وسحب صلاحياته فوراً.");
+    } catch (err: any) {
+      triggerFlashMessage(err?.message || "تعذر حذف حساب المدير.");
+    }
+  };
+
+  const handleSyncLegacyInvites = async (): Promise<InviteSyncReport | null> => {
+    try {
+      if (sessionMode === "firebase") {
+        const report = await fsSyncAllRoleInvites(
+          data.students,
+          data.teachers,
+          data.directors || []
+        );
+        if (report.importedLegacyStudents > 0 || report.importedLegacyTeachers > 0) {
+          const refreshed = await loadRoleSchoolData("director", linkedEntityId || "director-main");
+          setData(refreshed);
+        }
+        triggerFlashMessage(
+          `تمت مزامنة وتفعيل دخول ${report.syncedCount} حساباً بنجاح${
+            report.importedLegacyStudents > 0
+              ? ` (واستيراد ${report.importedLegacyStudents} طالب من السجل القديم)`
+              : ""
+          }.`
+        );
+        return report;
+      }
+
+      const isPlaceholder = (em: string) => {
+        const low = (em || "").trim().toLowerCase();
+        return (
+          !low ||
+          !low.includes("@") ||
+          low.endsWith("@school.local") ||
+          low.endsWith("@school.com") ||
+          low.endsWith("@jawadain.com") ||
+          low.endsWith("@example.com")
+        );
+      };
+      const nonGoogleAccounts: InviteSyncReport["nonGoogleAccounts"] = [
+        ...data.students
+          .filter((s) => isPlaceholder(s.email))
+          .map((s) => ({ name: s.name, email: s.email, role: "student" as const })),
+        ...data.teachers
+          .filter((t) => isPlaceholder(t.email))
+          .map((t) => ({ name: t.name, email: t.email, role: "teacher" as const })),
+      ];
+      const report: InviteSyncReport = {
+        syncedCount: data.students.length + data.teachers.length + (data.directors || []).length,
+        importedLegacyStudents: 0,
+        importedLegacyTeachers: 0,
+        nonGoogleAccounts,
+      };
+      triggerFlashMessage(`تم فحص ${report.syncedCount} حساباً في النظام المحلي بنجاح.`);
+      return report;
+    } catch (err: any) {
+      triggerFlashMessage(err?.message || "تعذر مزامنة صلاحيات الدخول للحسابات القديمة.");
+      return null;
+    }
+  };
+
   const handleAddClass = async (classObj: { name: string; gender: "boys" | "girls" }) => {
     try {
       const created =
@@ -1168,6 +1275,7 @@ export default function App() {
             {userRole === "director" && (
               <DirectorDashboard
                 director={currentUser as Director}
+                directors={data.directors || []}
                 students={data.students}
                 teachers={data.teachers}
                 classes={data.classes}
@@ -1186,6 +1294,9 @@ export default function App() {
                 onEditStudent={handleEditStudent}
                 onAddTeacher={handleAddTeacher}
                 onDeleteTeacher={handleDeleteTeacher}
+                onAddDirector={handleAddDirector}
+                onDeleteDirector={handleDeleteDirector}
+                onSyncLegacyInvites={handleSyncLegacyInvites}
                 onAddClass={handleAddClass}
                 onDeleteClass={handleDeleteClass}
                 onAddSubject={handleAddSubject}

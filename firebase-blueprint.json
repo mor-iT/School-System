@@ -48,7 +48,7 @@
     },
     "RoleInvite": {
       "title": "RoleInvite",
-      "description": "Director-issued pre-authorization mapping a hashed email to a teacher or student role.",
+      "description": "Director-issued pre-authorization mapping a hashed email to a director, teacher, or student role.",
       "type": "object",
       "properties": {
         "id": {
@@ -64,7 +64,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["teacher", "student"]
+          "enum": ["director", "teacher", "student"]
         },
         "linkedEntityId": {
           "type": "string",
@@ -382,6 +382,62 @@
     "TeacherPrivate": {
       "title": "TeacherPrivate",
       "description": "Isolated teacher contact PII.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "updatedAt"]
+    },
+    "DirectorPublic": {
+      "title": "DirectorPublic",
+      "description": "Non-PII school director profile.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "avatar": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^https?://"
+        },
+        "isPrimary": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "avatar", "createdAt", "updatedAt"]
+    },
+    "DirectorPrivate": {
+      "title": "DirectorPrivate",
+      "description": "Isolated director contact PII.",
       "type": "object",
       "properties": {
         "email": {
@@ -914,6 +970,14 @@
     "/teachers/{teacherId}/private/{docId}": {
       "schema": { "$ref": "#/entities/TeacherPrivate" },
       "description": "Isolated teacher contact PII."
+    },
+    "/directors/{directorId}": {
+      "schema": { "$ref": "#/entities/DirectorPublic" },
+      "description": "Non-PII school director profiles."
+    },
+    "/directors/{directorId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/DirectorPrivate" },
+      "description": "Isolated director contact PII."
     },
     "/attendance/{recordId}": {
       "schema": { "$ref": "#/entities/AttendanceRecord" },

@@ -8,15 +8,17 @@ import {
   Building2, Users, Shield, Sliders, PlusCircle, Trash2, LogOut, CheckCircle2, 
   Search, X, Printer, Calendar, Star, MapPin, Mail, Key, Phone, BookOpen, Clock, Edit, Menu,
   Gamepad2, Trophy, Crown, Brain, Code, Atom, Calculator, Sparkles, Award, Lock, RotateCcw, AlertCircle,
-  ClipboardCheck, Globe, School, Copy, Check, Download, ShieldCheck
+  ClipboardCheck, Globe, School, Copy, Check, Download, ShieldCheck, RefreshCw
 } from "lucide-react";
 import { 
   Director, Student, Teacher, ClassSession, Announcement, AttendanceRecord, 
   GradeRecord, SchoolSettings, ClassEntity, SubjectEntity, CustomChallenge, GameQuestion, MonthlyChampion, GamePlayRecord 
 } from "../types";
+import type { InviteSyncReport } from "../lib/firebase";
 import DirectorAttendanceRegister from "./DirectorAttendanceRegister";
 import ConfirmModal, { ConfirmModalState } from "./ConfirmModal";
 import {
+  DEFAULT_DIRECTOR_AVATAR,
   DEFAULT_SCHOOL_LOGO,
   DEFAULT_STUDENT_AVATAR,
   DEFAULT_TEACHER_AVATAR,
@@ -24,8 +26,21 @@ import {
   exportToArabicCsv,
 } from "../utils/validation";
 
+function isNonGooglePlaceholderEmail(email?: string): boolean {
+  const em = (email || "").trim().toLowerCase();
+  return (
+    !em ||
+    !em.includes("@") ||
+    em.endsWith("@school.local") ||
+    em.endsWith("@school.com") ||
+    em.endsWith("@jawadain.com") ||
+    em.endsWith("@example.com")
+  );
+}
+
 interface DirectorDashboardProps {
   director: Director;
+  directors?: Director[];
   students: Student[];
   teachers: Teacher[];
   classes: ClassSession[];
@@ -44,6 +59,9 @@ interface DirectorDashboardProps {
   onEditStudent: (id: string, student: any) => void;
   onAddTeacher: (teacher: any) => void;
   onDeleteTeacher: (id: string) => void;
+  onAddDirector?: (dir: { name: string; email: string; password?: string }) => Promise<void> | void;
+  onDeleteDirector?: (id: string) => Promise<void> | void;
+  onSyncLegacyInvites?: () => Promise<InviteSyncReport | null> | void;
   onAddClass: (classObj: any) => void;
   onDeleteClass: (id: string) => void;
   onAddSubject: (subjectObj: any) => void;
@@ -60,6 +78,7 @@ interface DirectorDashboardProps {
 
 export default function DirectorDashboard({
   director,
+  directors = [],
   students,
   teachers,
   classes,
@@ -78,6 +97,9 @@ export default function DirectorDashboard({
   onEditStudent,
   onAddTeacher,
   onDeleteTeacher,
+  onAddDirector,
+  onDeleteDirector,
+  onSyncLegacyInvites,
   onAddClass,
   onDeleteClass,
   onAddSubject,
@@ -91,7 +113,7 @@ export default function DirectorDashboard({
   isLiveSynced = false,
   onLogout
 }: DirectorDashboardProps) {
-  const [activeTab, setActiveTab] = useState<"attendance_register" | "settings" | "students" | "teachers" | "classes_subjects" | "announcements" | "challenges">("attendance_register");
+  const [activeTab, setActiveTab] = useState<"attendance_register" | "settings" | "students" | "teachers" | "directors" | "classes_subjects" | "announcements" | "challenges">("attendance_register");
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   // Instant client-side search over loaded students & teachers
@@ -233,6 +255,18 @@ export default function DirectorDashboard({
   const [annContent, setAnnContent] = useState("");
   const [annSuccess, setAnnSuccess] = useState<string | null>(null);
 
+  // State for managing additional Directors
+  const [dirName, setDirName] = useState("");
+  const [dirEmail, setDirEmail] = useState("");
+  const [dirPass, setDirPass] = useState("");
+  const [dirSubmitting, setDirSubmitting] = useState(false);
+  const [dirSuccess, setDirSuccess] = useState<string | null>(null);
+  const [dirError, setDirError] = useState<string | null>(null);
+
+  // State for syncing/repairing legacy student & teacher login invites
+  const [syncingInvites, setSyncingInvites] = useState(false);
+  const [syncReport, setSyncReport] = useState<InviteSyncReport | null>(null);
+
   // Selected student transcript pop-up
   const [selectedTranscriptStudent, setSelectedTranscriptStudent] = useState<Student | null>(null);
 
@@ -359,6 +393,51 @@ export default function DirectorDashboard({
     setTeachSubjectsSelected([]);
     setTeachAvatar("");
     setTimeout(() => setTeachSuccess(null), 4000);
+  };
+
+  // Add Additional Director Submit
+  const handleDirectorSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDirError(null);
+    setDirSuccess(null);
+    const trimmedName = dirName.trim();
+    const trimmedEmail = dirEmail.trim().toLowerCase();
+    if (!trimmedName || !trimmedEmail || !trimmedEmail.includes("@") || !trimmedEmail.includes(".")) {
+      setDirError("يرجى إدخال اسم المدير وبريد إلكتروني حقيقي وصالح (مثل حساب Gmail).");
+      return;
+    }
+    if (!onAddDirector) return;
+
+    setDirSubmitting(true);
+    try {
+      await onAddDirector({
+        name: trimmedName,
+        email: trimmedEmail,
+        password: dirPass.trim() || undefined,
+      });
+      setDirSuccess(`تمت إضافة المدير (${trimmedName}) بنجاح. يمكنه الآن تسجيل الدخول بحساب Google باستخدام البريد ${trimmedEmail}.`);
+      setDirName("");
+      setDirEmail("");
+      setDirPass("");
+      setTimeout(() => setDirSuccess(null), 6000);
+    } catch (err: any) {
+      setDirError(err?.message || "تعذر إضافة حساب المدير.");
+    } finally {
+      setDirSubmitting(false);
+    }
+  };
+
+  const handleRunLegacySync = async () => {
+    if (!onSyncLegacyInvites || syncingInvites) return;
+    setSyncingInvites(true);
+    try {
+      const report = await onSyncLegacyInvites();
+      if (report) {
+        setSyncReport(report);
+      }
+    } finally {
+      setSyncingInvites(false);
+    }
   };
 
   // Add Class Submit
@@ -733,6 +812,21 @@ export default function DirectorDashboard({
             </button>
 
             <button
+              onClick={() => { setActiveTab("directors"); setIsMobileMenuOpen(false); }}
+              className={`w-full flex items-center justify-between gap-2 px-4 py-3 rounded-xl text-xs font-bold transition ${
+                activeTab === "directors" ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "text-slate-500 hover:bg-slate-50"
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <ShieldCheck className="w-4 h-4" />
+                <span>إدارة المدراء والصلاحيات</span>
+              </span>
+              <span className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
+                {Math.max(directors.length, 1)}
+              </span>
+            </button>
+
+            <button
               onClick={() => { setActiveTab("classes_subjects"); setIsMobileMenuOpen(false); }}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-xs font-bold transition ${
                 activeTab === "classes_subjects" ? "bg-blue-50 text-blue-700" : "text-slate-500 hover:bg-slate-50"
@@ -969,7 +1063,72 @@ export default function DirectorDashboard({
         {/* Tab 2: Manage Students */}
         {activeTab === "students" && (
           <div className="space-y-6">
-            
+            {/* Legacy Student Login Repair & Sync Card */}
+            {onSyncLegacyInvites && (
+              <div className="bg-emerald-50/70 rounded-3xl border border-emerald-200 p-5 shadow-sm space-y-3">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-black text-emerald-950 flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span>تفعيل ومزامنة دخول حسابات الطلاب القدامى (Google)</span>
+                    </h4>
+                    <p className="text-[11px] font-bold text-emerald-800/90 leading-relaxed">
+                      إذا كان لديك طلاب مضافون سابقاً ولا يستطيعون الدخول بحساب Google، اضغط هنا لإعادة ربط وتفعيل جميع صلاحيات الدخول تلقائياً وفحص الإيميلات غير الصالحة.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={syncingInvites}
+                    onClick={handleRunLegacySync}
+                    className="bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-black text-xs px-5 py-3 rounded-xl transition shadow-sm inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${syncingInvites ? "animate-spin" : ""}`} />
+                    <span>{syncingInvites ? "جاري المزامنة والتفعيل..." : "تفعيل ومزامنة دخول الطلاب القدامى"}</span>
+                  </button>
+                </div>
+
+                {syncReport && (
+                  <div className="bg-white rounded-2xl border border-emerald-200/80 p-4 text-xs space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2 font-black text-emerald-900">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>تمت مزامنة وتفعيل ({syncReport.syncedCount}) حساباً بنجاح.</span>
+                      {syncReport.importedLegacyStudents > 0 && (
+                        <span className="bg-blue-50 text-blue-800 border border-blue-200 px-2.5 py-0.5 rounded-lg text-[11px]">
+                          تم استيراد {syncReport.importedLegacyStudents} طالب من السجل القديم
+                        </span>
+                      )}
+                    </div>
+
+                    {syncReport.nonGoogleAccounts.length > 0 ? (
+                      <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2">
+                        <p className="text-[11px] font-black text-amber-900 flex items-center gap-1.5">
+                          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                          <span>
+                            تنبيه: توجد ({syncReport.nonGoogleAccounts.length}) حسابات مسجلة ببريد غير حقيقي (مثل @school.com) ولا يمكنها الدخول عبر Google إلا بعد تعديل بريدها إلى Gmail حقيقي من زر التعديل ✏️ في الجدول أدناه:
+                          </span>
+                        </p>
+                        <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                          {syncReport.nonGoogleAccounts.map((acc, idx) => (
+                            <span
+                              key={`${acc.email}-${idx}`}
+                              className="bg-white border border-amber-200 text-amber-950 text-[10px] font-bold px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5"
+                            >
+                              <span>{acc.name}</span>
+                              <span className="font-mono text-amber-700" dir="ltr">{acc.email}</span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] font-bold text-slate-600">
+                        جميع الحسابات الحالية تستخدم عناوين بريد حقيقية وجاهزة لتسجيل الدخول بحساب Google مباشرة.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Create Student form */}
             <div className="bg-white rounded-3xl border border-slate-100 p-6 shadow-sm">
               <div className="border-b border-slate-100 pb-4 mb-5">
@@ -1018,15 +1177,17 @@ export default function DirectorDashboard({
                   </div>
 
                   <div>
-                    <label className="block text-slate-500 mb-1">البريد الإلكتروني المعتمد:</label>
+                    <label className="block text-slate-500 mb-1">البريد الإلكتروني المعتمد (حساب Gmail):</label>
                     <input
                       type="email"
                       value={studEmail}
                       onChange={(e) => setStudEmail(e.target.value)}
-                      placeholder="name@school.com"
+                      placeholder="student@gmail.com"
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2 px-3 outline-none focus:ring-2 focus:ring-blue-100 text-slate-700"
+                      dir="ltr"
                       required
                     />
+                    <p className="text-[10px] text-slate-400 font-medium mt-1">أدخل بريد Gmail الحقيقي للطالب ليتمكن من الدخول بحساب Google.</p>
                   </div>
 
                   <div>
@@ -1210,7 +1371,16 @@ export default function DirectorDashboard({
                         <td className="p-3 text-slate-500">
                           {classesList.find(c => c.id === student.gradeLevel)?.name || student.gradeLevel}
                         </td>
-                        <td className="p-3 text-slate-500 font-mono">{student.email}</td>
+                        <td className="p-3 text-slate-500 font-mono">
+                          <div className="flex flex-col items-center gap-1">
+                            <span dir="ltr">{student.email}</span>
+                            {isNonGooglePlaceholderEmail(student.email) && (
+                              <span className="bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-sans font-black px-2 py-0.5 rounded-md">
+                                يحتاج بريد Gmail للدخول عبر Google
+                              </span>
+                            )}
+                          </div>
+                        </td>
                         <td className="p-3 text-slate-500">{student.phoneNumber || "غير مدرج"}</td>
                         <td className="p-3 text-orange-600 font-black">{student.gamePoints}</td>
                         <td className="p-3">
@@ -1282,13 +1452,14 @@ export default function DirectorDashboard({
                   </div>
 
                   <div>
-                    <label className="block text-slate-500 mb-1">البريد الإلكتروني الأكاديمي:</label>
+                    <label className="block text-slate-500 mb-1">البريد الإلكتروني الأكاديمي (Gmail):</label>
                     <input
                       type="email"
                       value={teachEmail}
                       onChange={(e) => setTeachEmail(e.target.value)}
-                      placeholder="name@school.com"
+                      placeholder="teacher@gmail.com"
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2 px-3 outline-none focus:ring-2 focus:ring-blue-100 text-slate-700"
+                      dir="ltr"
                       required
                     />
                   </div>
@@ -1546,6 +1717,198 @@ export default function DirectorDashboard({
               </div>
             </div>
 
+          </div>
+        )}
+
+        {/* Tab 3.5: Manage Directors & Admin Permissions */}
+        {activeTab === "directors" && (
+          <div className="space-y-6">
+            {/* Add Additional Director Card */}
+            <div className="bg-white rounded-3xl border border-slate-100 p-6 shadow-sm">
+              <div className="border-b border-slate-100 pb-4 mb-5">
+                <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-emerald-700" />
+                  <span>إضافة مدير جديد للمدرسة</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  يمكنك إضافة أكثر من مدير (مثل معاون المدير أو المشرف العام) ومنحهم صلاحيات الإدارة الكاملة. يدخل المدير الجديد مباشرة باستخدام حساب Google المسجل أدناه.
+                </p>
+              </div>
+
+              <form onSubmit={handleDirectorSubmit} className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs font-bold">
+                  <div>
+                    <label className="block text-slate-500 mb-1">اسم المدير الكامل:</label>
+                    <input
+                      type="text"
+                      value={dirName}
+                      onChange={(e) => setDirName(e.target.value)}
+                      placeholder="مثال: أ. علي حيدر"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 px-3 outline-none focus:ring-2 focus:ring-emerald-100 text-slate-700"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-500 mb-1">البريد الإلكتروني المعتمد (Gmail):</label>
+                    <input
+                      type="email"
+                      value={dirEmail}
+                      onChange={(e) => setDirEmail(e.target.value)}
+                      placeholder="director@gmail.com"
+                      dir="ltr"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 px-3 outline-none focus:ring-2 focus:ring-emerald-100 text-slate-700 font-mono"
+                      required
+                    />
+                    <p className="text-[10px] text-slate-400 font-medium mt-1">
+                      يجب أن يطابق بريد Google الذي سيستخدمه المدير الجديد للدخول.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-500 mb-1">كلمة المرور للخادم المحلي (اختياري):</label>
+                    <input
+                      type="password"
+                      value={dirPass}
+                      onChange={(e) => setDirPass(e.target.value)}
+                      placeholder="اختياري (الدخول السحابي عبر Google)"
+                      dir="ltr"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 px-3 outline-none focus:ring-2 focus:ring-emerald-100 text-slate-700"
+                    />
+                  </div>
+                </div>
+
+                {dirError && (
+                  <div className="bg-red-50 border border-red-200 text-red-700 text-xs font-bold p-3.5 rounded-2xl flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                    <span>{dirError}</span>
+                  </div>
+                )}
+
+                {dirSuccess && (
+                  <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold p-3.5 rounded-2xl flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{dirSuccess}</span>
+                  </div>
+                )}
+
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="submit"
+                    disabled={dirSubmitting}
+                    className="bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-black py-3 px-6 rounded-xl text-xs transition shadow-md inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>{dirSubmitting ? "جاري الإضافة..." : "إضافة المدير ومنح الصلاحيات"}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            {/* Directors List */}
+            <div className="bg-white rounded-3xl border border-slate-100 p-6 shadow-sm">
+              <div className="border-b border-slate-100 pb-4 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-800">قائمة مدراء النظام المعتمدين</h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    المدير الرئيسي محمي ولا يمكن حذفه، ويمكنك سحب صلاحيات أي مدير إضافي في أي وقت.
+                  </p>
+                </div>
+                <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-black px-3 py-1.5 rounded-xl w-fit">
+                  إجمالي المدراء: {Math.max(directors.length, 1)}
+                </span>
+              </div>
+
+              <div className="overflow-x-auto border border-slate-150 rounded-2xl">
+                <table className="w-full text-center border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200 text-xs">
+                      <th className="p-3 text-right">اسم المدير</th>
+                      <th className="p-3">البريد الإلكتروني</th>
+                      <th className="p-3">الصفة الإدارية</th>
+                      <th className="p-3">الإجراء</th>
+                    </tr>
+                  </thead>
+                  <tbody className="font-bold text-slate-800">
+                    {(directors.length > 0 ? directors : [director]).map((d) => {
+                      const dEmailLower = (d.email || "").trim().toLowerCase();
+                      const isPrimary =
+                        Boolean(d.isPrimary) ||
+                        d.id === "director-main" ||
+                        d.id === "director-1" ||
+                        dEmailLower === "mor.j580@gmail.com";
+                      const isSelf =
+                        d.id === director.id ||
+                        (Boolean(dEmailLower) && dEmailLower === (director.email || "").trim().toLowerCase());
+
+                      return (
+                        <tr key={d.id} className="border-b border-slate-150 hover:bg-slate-50/50">
+                          <td className="p-3 text-right">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-8 h-8 rounded-full overflow-hidden border border-slate-200 shrink-0">
+                                <img
+                                  src={sanitizeImageUrl(d.avatar, DEFAULT_DIRECTOR_AVATAR)}
+                                  alt=""
+                                  className="w-full h-full object-cover"
+                                  referrerPolicy="no-referrer"
+                                />
+                              </div>
+                              <div>
+                                <span className="font-black text-slate-900 block">{d.name}</span>
+                                {isSelf && (
+                                  <span className="text-[10px] text-emerald-700 font-bold">حسابك الحالي</span>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="p-3 text-slate-600 font-mono" dir="ltr">
+                            {d.email}
+                          </td>
+                          <td className="p-3">
+                            {isPrimary ? (
+                              <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-black px-2.5 py-1 rounded-lg">
+                                <Crown className="w-3 h-3 text-emerald-700" />
+                                <span>المدير الرئيسي</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-black px-2.5 py-1 rounded-lg">
+                                <ShieldCheck className="w-3 h-3 text-blue-700" />
+                                <span>مدير شريك / معاون</span>
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            {isPrimary || isSelf ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-slate-400 font-bold">
+                                <Lock className="w-3.5 h-3.5" />
+                                <span>محمي</span>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  showConfirmModal(
+                                    "تأكيد سحب صلاحيات المدير",
+                                    `هل أنت متأكد من حذف حساب المدير (${d.name})؟ سيتم سحب صلاحياته فوراً ولن يتمكن من الدخول إلى لوحة الإدارة.`,
+                                    () => onDeleteDirector?.(d.id),
+                                    "تأكيد الحذف وسحب الصلاحية"
+                                  );
+                                }}
+                                className="p-1.5 text-red-500 hover:bg-red-50 hover:text-red-700 rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
+                                title="حذف المدير وسحب صلاحياته"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                                <span className="text-[11px]">حذف</span>
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
 
@@ -2861,14 +3224,21 @@ function EditStudentModal({
               </select>
             </div>
             <div>
-              <label className="block text-slate-500 mb-1">البريد الإلكتروني المعتمد:</label>
+              <label className="block text-slate-500 mb-1">البريد الإلكتروني المعتمد (حساب Gmail للدخول بـ Google):</label>
               <input 
                 type="email" 
                 value={email} 
                 onChange={(e) => setEmail(e.target.value)} 
+                placeholder="student@gmail.com"
+                dir="ltr"
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2 px-3 outline-none focus:ring-2 focus:ring-blue-100 font-mono" 
                 required 
               />
+              {isNonGooglePlaceholderEmail(email) && (
+                <p className="text-[10px] text-amber-700 font-bold mt-1">
+                  ملاحظة: استبدل هذا البريد بحساب Gmail الحقيقي للطالب ليتمكن من تسجيل الدخول عبر Google.
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-slate-500 mb-1">رمز المرور (Password):</label>

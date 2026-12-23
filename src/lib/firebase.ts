@@ -249,7 +249,7 @@ export async function resolveFirebaseUserRole(user: User): Promise<ResolvedFireb
     };
   }
 
-  // Case 2: Teacher or Student pre-authorized via Director-issued role_invites/{emailHash}
+  // Case 2: Director, Teacher, or Student pre-authorized via Director-issued role_invites/{emailHash}
   const inviteId = await hashEmailForInvite(emailLower);
   const inviteRef = doc(db, "role_invites", inviteId);
   let inviteSnap;
@@ -262,8 +262,8 @@ export async function resolveFirebaseUserRole(user: User): Promise<ResolvedFireb
   if (inviteSnap && inviteSnap.exists()) {
     const invite = inviteSnap.data();
     if (
-      String(invite.email || "").toLowerCase() === emailLower &&
-      (invite.role === "teacher" || invite.role === "student")
+      String(invite.email || "").trim().toLowerCase() === emailLower &&
+      (invite.role === "director" || invite.role === "teacher" || invite.role === "student")
     ) {
       const displayName = clampText(invite.displayName || user.displayName, 150, "مستخدم");
       try {
@@ -281,18 +281,24 @@ export async function resolveFirebaseUserRole(user: User): Promise<ResolvedFireb
         handleFirestoreError(error, OperationType.CREATE, `users/${user.uid}`);
       }
 
+      let migratedLegacy = false;
+      if (invite.role === "director") {
+        migratedLegacy = await migrateLegacyDataIfNeeded(user.uid);
+      }
+
       return {
         role: invite.role,
         linkedEntityId: invite.linkedEntityId,
         displayName,
         email: emailLower,
         uid: user.uid,
+        migratedLegacy,
       };
     }
   }
 
   throw new Error(
-    "هذا الحساب غير مسجل في المدرسة بعد. يرجى الطلب من المدير إضافة بريدك الإلكتروني في لوحة الطلاب أو الأساتذة."
+    `الحساب (${emailLower}) غير مرتبط بدعوة دخول فعّالة في المدرسة. يرجى الطلب من المدير التأكد من كتابة بريدك الإلكتروني (Gmail) بشكل مطابق في ملفك والضغط على زر «تفعيل ومزامنة دخول الطلاب القدامى».`
   );
 }
 
@@ -313,9 +319,14 @@ export async function signInWithGoogleFirebase(): Promise<ResolvedFirebaseIdenti
 async function migrateLegacyDataIfNeeded(directorUid: string): Promise<boolean> {
   try {
     const settingsRef = doc(db, "settings", "school");
-    const settingsSnap = await getDoc(settingsRef);
-    if (settingsSnap.exists()) {
-      return false; // Already initialized/migrated
+    const [settingsSnap, existingStudentsSnap] = await Promise.all([
+      getDoc(settingsRef),
+      getDocs(query(collection(db, "students"), limit(1))).catch(() => null),
+    ]);
+    const hasSettings = settingsSnap.exists();
+    const hasStudents = Boolean(existingStudentsSnap && !existingStudentsSnap.empty);
+    if (hasSettings && hasStudents) {
+      return false; // Already initialized & migrated
     }
 
     let legacyData: Partial<SchoolData> | null = null;
@@ -328,17 +339,19 @@ async function migrateLegacyDataIfNeeded(directorUid: string): Promise<boolean> 
       // Legacy doc does not exist or not readable; initialize fresh settings
     }
 
-    // 1. Write Settings
-    const rawSettings = legacyData?.settings || DEFAULT_SETTINGS;
-    await setDoc(settingsRef, {
-      school_name_ar: clampText(rawSettings.school_name_ar, 200, DEFAULT_SETTINGS.school_name_ar),
-      school_name_en: clampText(rawSettings.school_name_en, 200, DEFAULT_SETTINGS.school_name_en),
-      logo_path: sanitizeImageUrl(rawSettings.logo_path || rawSettings.logoPath, DEFAULT_SCHOOL_LOGO),
-      alert_percent_1: clampNumber(rawSettings.alert_percent_1, 1, 99, 5),
-      alert_percent_2: clampNumber(rawSettings.alert_percent_2, 1, 99, 10),
-      alert_percent_3: clampNumber(rawSettings.alert_percent_3, 1, 100, 15),
-      updatedAt: serverTimestamp(),
-    });
+    // 1. Write Settings only if not created yet
+    if (!hasSettings) {
+      const rawSettings = legacyData?.settings || DEFAULT_SETTINGS;
+      await setDoc(settingsRef, {
+        school_name_ar: clampText(rawSettings.school_name_ar, 200, DEFAULT_SETTINGS.school_name_ar),
+        school_name_en: clampText(rawSettings.school_name_en, 200, DEFAULT_SETTINGS.school_name_en),
+        logo_path: sanitizeImageUrl(rawSettings.logo_path || rawSettings.logoPath, DEFAULT_SCHOOL_LOGO),
+        alert_percent_1: clampNumber(rawSettings.alert_percent_1, 1, 99, 5),
+        alert_percent_2: clampNumber(rawSettings.alert_percent_2, 1, 99, 10),
+        alert_percent_3: clampNumber(rawSettings.alert_percent_3, 1, 100, 15),
+        updatedAt: serverTimestamp(),
+      });
+    }
 
     if (!legacyData) {
       return false;
@@ -735,6 +748,7 @@ export async function loadRoleSchoolData(
   // 3. Role-scoped Students, Teachers, Attendance, Grades, Completions, Games
   let students: Student[] = [];
   let teachers: Teacher[] = [];
+  let directors: Director[] = [];
   let attendance: AttendanceRecord[] = [];
   let grades: GradeRecord[] = [];
   let assignmentCompletions: AssignmentCompletion[] = [];
@@ -747,6 +761,7 @@ export async function loadRoleSchoolData(
     const [
       studSnap,
       teachSnap,
+      dirSnap,
       attSnap,
       gradeSnap,
       compSnap,
@@ -761,6 +776,7 @@ export async function loadRoleSchoolData(
       getDocs(query(collection(db, "teachers"), limit(200))).catch((e) =>
         handleFirestoreError(e, OperationType.LIST, "teachers")
       ),
+      getDocs(query(collection(db, "directors"), limit(50))).catch(() => null),
       getDocs(query(collection(db, "attendance"), limit(1500))).catch((e) =>
         handleFirestoreError(e, OperationType.LIST, "attendance")
       ),
@@ -781,6 +797,67 @@ export async function loadRoleSchoolData(
         handleFirestoreError(e, OperationType.LIST, "monthly_champions")
       ),
     ]);
+
+    if (dirSnap) {
+      directors = await Promise.all(
+        dirSnap.docs.map(async (d) => {
+          const x = d.data();
+          let priv: Record<string, any> = {};
+          try {
+            const pSnap = await getDoc(doc(db, "directors", d.id, "private", "info"));
+            if (pSnap.exists()) priv = pSnap.data();
+          } catch {
+            // Optional private doc
+          }
+          const emailVal = String(priv.email || "").toLowerCase();
+          return {
+            id: d.id,
+            uid: x.uid || undefined,
+            name: x.name || "المدير العام",
+            email: emailVal,
+            avatar: sanitizeImageUrl(x.avatar, DEFAULT_DIRECTOR_AVATAR),
+            isPrimary: Boolean(x.isPrimary || d.id === "director-main" || emailVal === BOOTSTRAPPED_DIRECTOR_EMAIL),
+          };
+        })
+      );
+    }
+
+    // Ensure primary bootstrapped director is always represented
+    if (!directors.some((d) => d.id === "director-main" || d.email.toLowerCase() === BOOTSTRAPPED_DIRECTOR_EMAIL)) {
+      const primaryDir: Director = {
+        id: "director-main",
+        uid: auth.currentUser?.email?.toLowerCase() === BOOTSTRAPPED_DIRECTOR_EMAIL ? uid : undefined,
+        name:
+          auth.currentUser?.email?.toLowerCase() === BOOTSTRAPPED_DIRECTOR_EMAIL
+            ? clampText(auth.currentUser?.displayName, 150, "المدير العام")
+            : "المدير العام",
+        email: BOOTSTRAPPED_DIRECTOR_EMAIL,
+        avatar: sanitizeImageUrl(
+          auth.currentUser?.email?.toLowerCase() === BOOTSTRAPPED_DIRECTOR_EMAIL ? auth.currentUser?.photoURL : undefined,
+          DEFAULT_DIRECTOR_AVATAR
+        ),
+        isPrimary: true,
+      };
+      directors = [primaryDir, ...directors];
+      try {
+        const initBatch = writeBatch(db);
+        initBatch.set(doc(db, "directors", "director-main"), {
+          id: "director-main",
+          name: primaryDir.name,
+          avatar: primaryDir.avatar,
+          isPrimary: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        initBatch.set(doc(db, "directors", "director-main", "private", "info"), {
+          email: BOOTSTRAPPED_DIRECTOR_EMAIL,
+          updatedAt: serverTimestamp(),
+        });
+        await initBatch.commit();
+      } catch {
+        // Non-fatal if already written concurrently
+      }
+    }
 
     // Merge Director-only isolated PII private docs
     students = await Promise.all(
@@ -1000,18 +1077,18 @@ export async function loadRoleSchoolData(
     };
   });
 
-  const directors: Director[] =
-    role === "director"
-      ? [
-          {
-            id: "director-main",
-            uid,
-            name: auth.currentUser?.displayName || "المدير العام",
-            email: auth.currentUser?.email || BOOTSTRAPPED_DIRECTOR_EMAIL,
-            avatar: sanitizeImageUrl(auth.currentUser?.photoURL, DEFAULT_DIRECTOR_AVATAR),
-          },
-        ]
-      : [];
+  if (role === "director" && directors.length === 0) {
+    directors = [
+      {
+        id: linkedEntityId || "director-main",
+        uid,
+        name: auth.currentUser?.displayName || "المدير العام",
+        email: auth.currentUser?.email || BOOTSTRAPPED_DIRECTOR_EMAIL,
+        avatar: sanitizeImageUrl(auth.currentUser?.photoURL, DEFAULT_DIRECTOR_AVATAR),
+        isPrimary: (auth.currentUser?.email || "").toLowerCase() === BOOTSTRAPPED_DIRECTOR_EMAIL,
+      },
+    ];
+  }
 
   return {
     settings,
@@ -1366,11 +1443,13 @@ export async function fsEditStudent(
       { merge: true }
     );
 
-    if (newEmail && newEmail !== existing.email.toLowerCase()) {
-      if (existing.email) {
-        const oldInviteId = await hashEmailForInvite(existing.email);
-        batch.delete(doc(db, "role_invites", oldInviteId));
-      }
+    // Always refresh role_invites on edit so legacy students without invites are immediately repaired
+    const prevEmailLower = (existing.email || "").trim().toLowerCase();
+    if (prevEmailLower && prevEmailLower !== newEmail) {
+      const oldInviteId = await hashEmailForInvite(prevEmailLower);
+      batch.delete(doc(db, "role_invites", oldInviteId));
+    }
+    if (newEmail && newEmail.includes("@")) {
       const newInviteId = await hashEmailForInvite(newEmail);
       batch.set(doc(db, "role_invites", newInviteId), {
         id: newInviteId,
@@ -1382,6 +1461,23 @@ export async function fsEditStudent(
       });
     }
     await batch.commit();
+
+    // If email changed, revoke any stale users/{uid} mapping pointing to the old email
+    if (prevEmailLower && prevEmailLower !== newEmail) {
+      try {
+        const oldUsersSnap = await getDocs(
+          query(collection(db, "users"), where("linkedEntityId", "==", id), limit(5))
+        );
+        for (const uDoc of oldUsersSnap.docs) {
+          const uEmail = String(uDoc.data().email || "").toLowerCase();
+          if (uEmail !== newEmail && uEmail !== BOOTSTRAPPED_DIRECTOR_EMAIL) {
+            await deleteDoc(uDoc.ref).catch(() => {});
+          }
+        }
+      } catch {
+        // Non-fatal cleanup
+      }
+    }
     return updated;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `students/${id}`);
@@ -1405,6 +1501,20 @@ export async function fsDeleteStudent(
     attendanceIds.slice(0, 200).forEach((aid) => batch.delete(doc(db, "attendance", aid)));
     gradeIds.slice(0, 200).forEach((gid) => batch.delete(doc(db, "grades", gid)));
     await batch.commit();
+
+    // Revoke any linked users/{uid} profile immediately
+    try {
+      const linkedUsers = await getDocs(
+        query(collection(db, "users"), where("linkedEntityId", "==", id), limit(5))
+      );
+      for (const uDoc of linkedUsers.docs) {
+        if (String(uDoc.data().email || "").toLowerCase() !== BOOTSTRAPPED_DIRECTOR_EMAIL) {
+          await deleteDoc(uDoc.ref).catch(() => {});
+        }
+      }
+    } catch {
+      // Non-fatal cleanup
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `students/${id}`);
   }
@@ -1488,8 +1598,353 @@ export async function fsDeleteTeacher(id: string, email: string): Promise<void> 
       batch.delete(doc(db, "role_invites", inviteId));
     }
     await batch.commit();
+
+    try {
+      const linkedUsers = await getDocs(
+        query(collection(db, "users"), where("linkedEntityId", "==", id), limit(5))
+      );
+      for (const uDoc of linkedUsers.docs) {
+        if (String(uDoc.data().email || "").toLowerCase() !== BOOTSTRAPPED_DIRECTOR_EMAIL) {
+          await deleteDoc(uDoc.ref).catch(() => {});
+        }
+      }
+    } catch {
+      // Non-fatal cleanup
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `teachers/${id}`);
+  }
+}
+
+/**
+ * Adds an additional Director with full RBAC privileges and pre-authorized Google Sign-In invite.
+ * If the email already signed in earlier under another role, upgrades their `users/{uid}` immediately.
+ */
+export async function fsAddDirector(input: {
+  name: string;
+  email: string;
+  avatar?: string;
+}): Promise<Director> {
+  const name = clampText(input.name, 150, "");
+  const emailLower = clampText(input.email, 200, "").toLowerCase();
+  if (!name || !emailLower || !emailLower.includes("@") || !emailLower.includes(".")) {
+    throw new Error("يرجى إدخال اسم المدير وبريد إلكتروني صالح (مثل حساب Gmail).");
+  }
+
+  const id = toSafeDocId(`director-${Date.now()}`, "director");
+  const inviteId = await hashEmailForInvite(emailLower);
+  const director: Director = {
+    id,
+    name,
+    email: emailLower,
+    avatar: sanitizeImageUrl(input.avatar, DEFAULT_DIRECTOR_AVATAR),
+    isPrimary: false,
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, "directors", id), {
+      id: director.id,
+      name: director.name,
+      avatar: director.avatar,
+      isPrimary: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, "directors", id, "private", "info"), {
+      email: emailLower,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, "role_invites", inviteId), {
+      id: inviteId,
+      email: emailLower,
+      role: "director",
+      linkedEntityId: id,
+      displayName: director.name,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+
+    // If this email already has an active users/{uid} profile (e.g. promoted teacher), upgrade immediately
+    try {
+      const existingUsers = await getDocs(
+        query(collection(db, "users"), where("email", "==", emailLower), limit(5))
+      );
+      for (const uDoc of existingUsers.docs) {
+        await updateDoc(uDoc.ref, {
+          role: "director",
+          linkedEntityId: id,
+          displayName: director.name,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    } catch {
+      // Non-fatal if user has not signed in yet
+    }
+
+    return director;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `directors/${id}`);
+  }
+}
+
+/**
+ * Removes an additional Director and immediately revokes their `role_invites` and `users/{uid}` session.
+ * Primary bootstrapped Director (`director-main` / `mor.j580@gmail.com`) can never be removed.
+ */
+export async function fsDeleteDirector(id: string, email: string): Promise<void> {
+  const emailLower = (email || "").trim().toLowerCase();
+  if (id === "director-main" || emailLower === BOOTSTRAPPED_DIRECTOR_EMAIL) {
+    throw new Error("لا يمكن حذف المدير الرئيسي للنظام.");
+  }
+  if (auth.currentUser?.email?.trim().toLowerCase() === emailLower) {
+    throw new Error("لا يمكنك حذف حسابك الشخصي أثناء تسجيل الدخول.");
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, "directors", id));
+    batch.delete(doc(db, "directors", id, "private", "info"));
+    if (emailLower) {
+      const inviteId = await hashEmailForInvite(emailLower);
+      batch.delete(doc(db, "role_invites", inviteId));
+    }
+    await batch.commit();
+
+    // Instant RBAC revocation: remove any users/{uid} doc linked to this director
+    try {
+      const [byEntity, byEmail] = await Promise.all([
+        getDocs(query(collection(db, "users"), where("linkedEntityId", "==", id), limit(5))),
+        emailLower
+          ? getDocs(query(collection(db, "users"), where("email", "==", emailLower), limit(5)))
+          : Promise.resolve(null),
+      ]);
+      const refs = new Map<string, any>();
+      byEntity.docs.forEach((d) => refs.set(d.id, d));
+      byEmail?.docs.forEach((d) => refs.set(d.id, d));
+      for (const uDoc of refs.values()) {
+        if (String(uDoc.data().email || "").toLowerCase() !== BOOTSTRAPPED_DIRECTOR_EMAIL) {
+          await deleteDoc(uDoc.ref).catch(() => {});
+        }
+      }
+    } catch {
+      // Non-fatal cleanup
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `directors/${id}`);
+  }
+}
+
+export interface InviteSyncReport {
+  syncedCount: number;
+  importedLegacyStudents: number;
+  importedLegacyTeachers: number;
+  nonGoogleAccounts: { name: string; email: string; role: "student" | "teacher" }[];
+}
+
+/**
+ * Repairs and synchronizes `role_invites` for ALL students, teachers, and directors so legacy
+ * accounts can sign in cleanly via Google Sign-In, and also imports any unmigrated records
+ * from legacy `school_data/main` if present.
+ */
+export async function fsSyncAllRoleInvites(
+  students: Student[],
+  teachers: Teacher[],
+  directors: Director[]
+): Promise<InviteSyncReport> {
+  const existingStudentEmails = new Set(
+    students.map((s) => (s.email || "").trim().toLowerCase()).filter(Boolean)
+  );
+  const existingTeacherEmails = new Set(
+    teachers.map((t) => (t.email || "").trim().toLowerCase()).filter(Boolean)
+  );
+
+  const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
+  let syncedCount = 0;
+  let importedLegacyStudents = 0;
+  let importedLegacyTeachers = 0;
+  const nonGoogleAccounts: { name: string; email: string; role: "student" | "teacher" }[] = [];
+
+  const isPlaceholderOrLocalEmail = (em: string) =>
+    !em ||
+    !em.includes("@") ||
+    em.endsWith("@school.local") ||
+    em.endsWith("@school.com") ||
+    em.endsWith("@jawadain.com") ||
+    em.endsWith("@example.com");
+
+  // 1. Check if legacy school_data/main still has unmigrated students or teachers
+  try {
+    const legacySnap = await getDoc(doc(db, "school_data", "main"));
+    if (legacySnap.exists()) {
+      const legacy = legacySnap.data() as Partial<SchoolData>;
+      for (const s of legacy.students || []) {
+        const emailLower = clampText(s.email, 200, "").toLowerCase();
+        if (!emailLower || existingStudentEmails.has(emailLower)) continue;
+        const safeId = toSafeDocId(s.id || `student-${Date.now()}`, "student");
+        const inviteId = await hashEmailForInvite(emailLower);
+        existingStudentEmails.add(emailLower);
+        importedLegacyStudents += 1;
+        syncedCount += 1;
+        if (isPlaceholderOrLocalEmail(emailLower)) {
+          nonGoogleAccounts.push({ name: s.name || "طالب", email: emailLower, role: "student" });
+        }
+        ops.push((batch) => {
+          batch.set(doc(db, "students", safeId), {
+            id: safeId,
+            name: clampText(s.name, 150, "طالب"),
+            nickname: clampText(s.nickname, 100, ""),
+            gradeLevel: clampText(s.gradeLevel, 128, "عام"),
+            avatar: sanitizeImageUrl(s.avatar, DEFAULT_STUDENT_AVATAR),
+            gender: s.gender === "female" ? "female" : "male",
+            gamePoints: clampNumber(s.gamePoints, 0, 1000000, 0),
+            gameLevel: clampNumber(s.gameLevel, 1, 1000, 1),
+            currentRank: clampNumber(s.currentRank, 1, 100000, 1),
+            attendancePercentage: clampNumber(s.attendancePercentage, 0, 100, 100),
+            absentDaysCount: clampNumber(s.absentDaysCount, 0, 10000, 0),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, "students", safeId, "private", "info"), {
+            email: emailLower,
+            phoneNumber: clampText(s.phoneNumber, 40, ""),
+            birthDate: clampText(s.birthDate, 30, ""),
+            region: clampText(s.region, 100, ""),
+            alley: clampText(s.alley, 60, ""),
+            street: clampText(s.street, 60, ""),
+            houseNumber: clampText(s.houseNumber, 60, ""),
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, "role_invites", inviteId), {
+            id: inviteId,
+            email: emailLower,
+            role: "student",
+            linkedEntityId: safeId,
+            displayName: clampText(s.name, 150, "طالب"),
+            createdAt: serverTimestamp(),
+          });
+        });
+      }
+
+      for (const t of legacy.teachers || []) {
+        const emailLower = clampText(t.email, 200, "").toLowerCase();
+        if (!emailLower || existingTeacherEmails.has(emailLower)) continue;
+        const safeId = toSafeDocId(t.id || `teacher-${Date.now()}`, "teacher");
+        const inviteId = await hashEmailForInvite(emailLower);
+        existingTeacherEmails.add(emailLower);
+        importedLegacyTeachers += 1;
+        syncedCount += 1;
+        if (isPlaceholderOrLocalEmail(emailLower)) {
+          nonGoogleAccounts.push({ name: t.name || "أستاذ", email: emailLower, role: "teacher" });
+        }
+        ops.push((batch) => {
+          batch.set(doc(db, "teachers", safeId), {
+            id: safeId,
+            name: clampText(t.name, 150, "أستاذ"),
+            subject: clampText(t.subject, 300, ""),
+            avatar: sanitizeImageUrl(t.avatar, DEFAULT_TEACHER_AVATAR),
+            assignedClasses: (t.assignedClasses || []).slice(0, 30),
+            subjectsList: (t.subjectsList || []).slice(0, 30),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, "teachers", safeId, "private", "info"), {
+            email: emailLower,
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, "role_invites", inviteId), {
+            id: inviteId,
+            email: emailLower,
+            role: "teacher",
+            linkedEntityId: safeId,
+            displayName: clampText(t.name, 150, "أستاذ"),
+            createdAt: serverTimestamp(),
+          });
+        });
+      }
+    }
+  } catch {
+    // Legacy doc absent or unreadable — proceed to sync active normalized collections
+  }
+
+  // 2. Refresh role_invites for every existing student, teacher, and director
+  for (const s of students) {
+    const emailLower = (s.email || "").trim().toLowerCase();
+    if (!emailLower || !emailLower.includes("@")) {
+      nonGoogleAccounts.push({ name: s.name, email: s.email || "بلا بريد", role: "student" });
+      continue;
+    }
+    if (isPlaceholderOrLocalEmail(emailLower)) {
+      nonGoogleAccounts.push({ name: s.name, email: emailLower, role: "student" });
+    }
+    const inviteId = await hashEmailForInvite(emailLower);
+    syncedCount += 1;
+    ops.push((batch) => {
+      batch.set(doc(db, "role_invites", inviteId), {
+        id: inviteId,
+        email: emailLower,
+        role: "student",
+        linkedEntityId: s.id,
+        displayName: clampText(s.name, 150, "طالب"),
+        createdAt: serverTimestamp(),
+      });
+    });
+  }
+
+  for (const t of teachers) {
+    const emailLower = (t.email || "").trim().toLowerCase();
+    if (!emailLower || !emailLower.includes("@")) {
+      nonGoogleAccounts.push({ name: t.name, email: t.email || "بلا بريد", role: "teacher" });
+      continue;
+    }
+    if (isPlaceholderOrLocalEmail(emailLower)) {
+      nonGoogleAccounts.push({ name: t.name, email: emailLower, role: "teacher" });
+    }
+    const inviteId = await hashEmailForInvite(emailLower);
+    syncedCount += 1;
+    ops.push((batch) => {
+      batch.set(doc(db, "role_invites", inviteId), {
+        id: inviteId,
+        email: emailLower,
+        role: "teacher",
+        linkedEntityId: t.id,
+        displayName: clampText(t.name, 150, "أستاذ"),
+        createdAt: serverTimestamp(),
+      });
+    });
+  }
+
+  for (const d of directors) {
+    const emailLower = (d.email || "").trim().toLowerCase();
+    if (!emailLower || !emailLower.includes("@") || emailLower === BOOTSTRAPPED_DIRECTOR_EMAIL) continue;
+    const inviteId = await hashEmailForInvite(emailLower);
+    syncedCount += 1;
+    ops.push((batch) => {
+      batch.set(doc(db, "role_invites", inviteId), {
+        id: inviteId,
+        email: emailLower,
+        role: "director",
+        linkedEntityId: d.id,
+        displayName: clampText(d.name, 150, "مدير"),
+        createdAt: serverTimestamp(),
+      });
+    });
+  }
+
+  try {
+    for (let i = 0; i < ops.length; i += 350) {
+      const batch = writeBatch(db);
+      ops.slice(i, i + 350).forEach((fn) => fn(batch));
+      await batch.commit();
+    }
+    return {
+      syncedCount,
+      importedLegacyStudents,
+      importedLegacyTeachers,
+      nonGoogleAccounts,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, "role_invites");
   }
 }
 

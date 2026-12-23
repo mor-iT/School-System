@@ -870,6 +870,61 @@ async function startServer() {
     res.json({ message: "تم حذف حساب الأستاذ بنجاح" });
   });
 
+  // Directors CRUD (Director only; protects primary director & prevents self/last lockout)
+  app.post("/api/directors", requireAuth, requireRole("director"), (req, res) => {
+    const name = clampStr(req.body?.name, 150);
+    const email = clampStr(req.body?.email, 200).toLowerCase();
+    const rawPass = typeof req.body?.password === "string" && req.body.password.length >= 8 ? req.body.password : null;
+    if (!name || !email || !email.includes("@")) {
+      res.status(400).json({ error: "اسم المدير والبريد الإلكتروني الصالح مطلوبان" });
+      return;
+    }
+    if (!rawPass) {
+      res.status(400).json({ error: "يجب إدخال كلمة مرور لا تقل عن 8 أحرف لحساب المدير الجديد" });
+      return;
+    }
+    const db = readDB();
+    if (db.directors.some((d) => d.email.trim().toLowerCase() === email)) {
+      res.status(409).json({ error: "يوجد مدير مسجل بهذا البريد الإلكتروني مسبقاً" });
+      return;
+    }
+    const newDirector: StoredDirector = {
+      id: "director-" + Date.now(),
+      name,
+      email,
+      passwordHash: hashPassword(rawPass),
+      avatar: sanitizeUrl(req.body?.avatar, DEFAULT_DIRECTOR_AVATAR),
+      isPrimary: false,
+    };
+    db.directors.push(newDirector);
+    writeDB(db);
+    res.json({ message: "تمت إضافة المدير الجديد بنجاح", director: stripSecrets(newDirector) });
+  });
+
+  app.delete("/api/directors/:id", requireAuth, requireRole("director"), (req: AuthedRequest, res) => {
+    const db = readDB();
+    const target = db.directors.find((d) => d.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: "حساب المدير غير موجود" });
+      return;
+    }
+    if (target.id === "director-1" || target.id === "director-main" || target.isPrimary || target.email.toLowerCase() === "mor.j580@gmail.com") {
+      res.status(403).json({ error: "لا يمكن حذف المدير الرئيسي للنظام" });
+      return;
+    }
+    if (req.session && target.id === req.session.sub) {
+      res.status(403).json({ error: "لا يمكنك حذف حسابك الشخصي أثناء تسجيل الدخول" });
+      return;
+    }
+    if (db.directors.length <= 1) {
+      res.status(400).json({ error: "يجب بقاء مدير واحد على الأقل في النظام" });
+      return;
+    }
+    db.directors = db.directors.filter((d) => d.id !== req.params.id);
+    writeDB(db);
+    res.json({ message: "تم حذف صلاحية المدير بنجاح" });
+  });
+
   // Classes & Subjects (Director only)
   app.post("/api/classes-list", requireAuth, requireRole("director"), (req, res) => {
     const name = clampStr(req.body?.name, 120);

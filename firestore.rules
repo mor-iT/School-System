@@ -43,7 +43,7 @@ service cloud.firestore {
 
     function isBootstrappedDirector() {
       return isSignedIn()
-        && request.auth.token.email == 'mor.j580@gmail.com';
+        && request.auth.token.email.lower() == 'mor.j580@gmail.com';
     }
 
     function hasUserDoc() {
@@ -103,7 +103,7 @@ service cloud.firestore {
         && isValidId(data.id)
         && data.id == inviteId
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
-        && data.role in ['teacher', 'student']
+        && data.role in ['director', 'teacher', 'student']
         && isValidId(data.linkedEntityId)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 150
         && data.createdAt is timestamp;
@@ -206,6 +206,26 @@ service cloud.firestore {
     }
 
     function isValidTeacherPrivate(data) {
+      return data.keys().hasAll(['email', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDirectorPublic(data, directorId) {
+      return data.keys().hasAll(['id', 'name', 'avatar', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'uid', 'name', 'avatar', 'isPrimary', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == directorId
+        && (!('uid' in data) || data.uid == '' || isValidId(data.uid))
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 150
+        && isSafeUrl(data.avatar)
+        && (!('isPrimary' in data) || data.isPrimary is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDirectorPrivate(data) {
       return data.keys().hasAll(['email', 'updatedAt'])
         && data.keys().hasOnly(['email', 'updatedAt'])
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
@@ -382,10 +402,10 @@ service cloud.firestore {
       return ('inviteId' in data)
         && isValidId(data.inviteId)
         && exists(/databases/$(database)/documents/role_invites/$(data.inviteId))
-        && get(/databases/$(database)/documents/role_invites/$(data.inviteId)).data.email == request.auth.token.email
+        && get(/databases/$(database)/documents/role_invites/$(data.inviteId)).data.email.lower() == request.auth.token.email.lower()
         && get(/databases/$(database)/documents/role_invites/$(data.inviteId)).data.role == data.role
         && get(/databases/$(database)/documents/role_invites/$(data.inviteId)).data.linkedEntityId == data.linkedEntityId
-        && data.role in ['teacher', 'student'];
+        && data.role in ['director', 'teacher', 'student'];
     }
 
     // =========================================================================
@@ -395,7 +415,7 @@ service cloud.firestore {
     // 1. Role Invites (Director-issued pre-authorization for Google Sign-In)
     match /role_invites/{inviteId} {
       allow get: if isSignedIn() && isValidId(inviteId)
-        && (isDirector() || existing().email == request.auth.token.email);
+        && (isDirector() || existing().email.lower() == request.auth.token.email.lower());
       allow list: if isDirector();
       allow create: if isSignedIn() && isValidId(inviteId)
         && isValidRoleInvite(incoming(), inviteId)
@@ -423,7 +443,7 @@ service cloud.firestore {
           isDirector()
           || (isBootstrappedDirector() && request.auth.uid == userId && incoming().role == 'director')
           || (request.auth.uid == userId
-              && incoming().email == request.auth.token.email
+              && incoming().email.lower() == request.auth.token.email.lower()
               && isValidInviteClaim(incoming()))
         );
       allow update: if isSignedIn() && isValidId(userId)
@@ -437,7 +457,8 @@ service cloud.firestore {
               && incoming().role == existing().role
               && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
         );
-      allow delete: if isSignedIn() && isValidId(userId) && isDirector();
+      allow delete: if isSignedIn() && isValidId(userId) && isDirector()
+        && existing().email.lower() != 'mor.j580@gmail.com';
     }
 
     // 3. School Settings (Single doc 'school' - non-PII branding readable by guests for public portal)
@@ -605,7 +626,49 @@ service cloud.firestore {
       }
     }
 
-    // 9. Attendance Records (Deterministic IDs + Staff Write + Student Self-Read)
+    // 9. Directors (Multiple School Directors + Isolated Private PII Subcollection)
+    match /directors/{directorId} {
+      allow get: if isSignedIn() && isValidId(directorId) && isDirector();
+      allow list: if isDirector();
+      allow create: if isSignedIn() && isValidId(directorId)
+        && isValidDirectorPublic(incoming(), directorId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isDirector();
+      allow update: if isSignedIn() && isValidId(directorId)
+        && isValidDirectorPublic(incoming(), directorId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'name', 'avatar', 'updatedAt'])
+        && isDirector();
+      allow delete: if isSignedIn() && isValidId(directorId)
+        && directorId != 'director-main'
+        && isDirector();
+
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(directorId) && isValidId(docId)
+          && exists(/databases/$(database)/documents/directors/$(directorId))
+          && isDirector();
+        allow list: if false;
+        allow create: if isSignedIn() && isValidId(directorId) && isValidId(docId)
+          && isValidDirectorPrivate(incoming())
+          && incoming().updatedAt == request.time
+          && isDirector()
+          && existsAfter(/databases/$(database)/documents/directors/$(directorId));
+        allow update: if isSignedIn() && isValidId(directorId) && isValidId(docId)
+          && isValidDirectorPrivate(incoming())
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
+          && isDirector()
+          && exists(/databases/$(database)/documents/directors/$(directorId));
+        allow delete: if isSignedIn() && isValidId(directorId) && isValidId(docId)
+          && directorId != 'director-main'
+          && isDirector();
+      }
+    }
+
+    // 10. Attendance Records (Deterministic IDs + Staff Write + Student Self-Read)
     match /attendance/{recordId} {
       allow get: if isSignedIn() && isValidId(recordId)
         && (isStaff() || (isStudent() && existing().studentId == userLinkedId()));
@@ -631,7 +694,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(recordId) && isDirector();
     }
 
-    // 10. Grade Records (Deterministic IDs + Range Checked + Staff Write)
+    // 11. Grade Records (Deterministic IDs + Range Checked + Staff Write)
     match /grades/{gradeId} {
       allow get: if isSignedIn() && isValidId(gradeId)
         && (isStaff() || (isStudent() && existing().studentId == userLinkedId()));
@@ -657,7 +720,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(gradeId) && isStaff();
     }
 
-    // 11. Assignments
+    // 12. Assignments
     match /assignments/{assignmentId} {
       allow get: if isSignedIn() && isValidId(assignmentId) && isSchoolMember();
       allow list: if isSchoolMember();
@@ -676,7 +739,7 @@ service cloud.firestore {
         && (isDirector() || (isTeacher() && existing().createdByUid == request.auth.uid));
     }
 
-    // 12. Per-Student Assignment Completions
+    // 13. Per-Student Assignment Completions
     match /assignment_completions/{completionId} {
       allow get: if isSignedIn() && isValidId(completionId)
         && (isStaff() || (isStudent() && existing().studentUid == request.auth.uid));
@@ -700,7 +763,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(completionId) && isDirector();
     }
 
-    // 13. Announcements
+    // 14. Announcements
     match /announcements/{announcementId} {
       allow get: if isSignedIn() && isValidId(announcementId) && isSchoolMember();
       allow list: if isSchoolMember();
@@ -719,7 +782,7 @@ service cloud.firestore {
         && (isDirector() || (isTeacher() && existing().createdByUid == request.auth.uid));
     }
 
-    // 14. Custom Game Challenges (Public challenges readable by guests; School-only restricted to members)
+    // 15. Custom Game Challenges (Public challenges readable by guests; School-only restricted to members)
     match /custom_challenges/{challengeId} {
       allow get: if isValidId(challengeId)
         && (isSchoolMember() || existing().visibility == 'public');
@@ -739,7 +802,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(challengeId) && isDirector();
     }
 
-    // 15. Game Play Records (School-only immutable records)
+    // 16. Game Play Records (School-only immutable records)
     match /game_play_records/{recordId} {
       allow get: if isSignedIn() && isValidId(recordId) && isSchoolMember();
       allow list: if isSchoolMember();
@@ -753,7 +816,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(recordId) && isDirector();
     }
 
-    // 16. Public Competition Game Records (Verified School Students + External Guests, Zero PII)
+    // 17. Public Competition Game Records (Verified School Students + External Guests, Zero PII)
     match /public_game_records/{recordId} {
       allow get: if isValidId(recordId)
         && (isSchoolMember() || existing().playerType in ['school', 'guest']);
@@ -774,7 +837,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(recordId) && isDirector();
     }
 
-    // 17. Monthly Champions Hall of Fame
+    // 18. Monthly Champions Hall of Fame
     match /monthly_champions/{championId} {
       allow get: if isSignedIn() && isValidId(championId) && isSchoolMember();
       allow list: if isSchoolMember();
@@ -786,7 +849,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(championId) && isDirector();
     }
 
-    // 18. Legacy Migration Document (Director-Only Read for One-Time Safe Migration, Zero Writes)
+    // 19. Legacy Migration Document (Director-Only Read for One-Time Safe Migration, Zero Writes)
     match /school_data/{legacyDocId} {
       allow get: if isSignedIn() && isValidId(legacyDocId) && isDirector();
       allow list, create, update, delete: if false;

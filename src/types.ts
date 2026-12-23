@@ -76,6 +76,7 @@ export interface Director {
   email: string;
   password?: string;
   avatar: string;
+  isPrimary?: boolean;
 }
 
 export interface ClassSession {
