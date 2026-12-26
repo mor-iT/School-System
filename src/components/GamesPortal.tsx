@@ -34,7 +34,6 @@ import {
   CustomChallenge,
   GamePlayRecord,
   MonthlyChampion,
-  GameQuestion,
   SchoolSettings,
 } from "../types";
 import ConfirmModal, { ConfirmModalState } from "./ConfirmModal";
@@ -118,115 +117,6 @@ function saveGuestProfile(profile: GuestProfile) {
   }
 }
 
-const DEFAULT_MATH_QUESTIONS: GameQuestion[] = [
-  {
-    question: "احسب الناتج: 14 + 27",
-    options: ["31", "41", "39", "43"],
-    correctIndex: 1,
-    explanation: "جمع آحاد مع آحاد وعشرات مع عشرات يعطي 41.",
-  },
-  {
-    question: "ما قيمة x في المعادلة: 3x - 5 = 10 ؟",
-    options: ["3", "5", "15", "4"],
-    correctIndex: 1,
-    explanation: "3x = 15 إذن x = 5.",
-  },
-  {
-    question: "احسب: 8 × 7",
-    options: ["54", "56", "64", "48"],
-    correctIndex: 1,
-    explanation: "حاصل ضرب 8 في 7 هو 56.",
-  },
-  {
-    question: "احسب الناتج: 120 ÷ 4",
-    options: ["25", "30", "40", "20"],
-    correctIndex: 1,
-    explanation: "120 مقسومة على 4 تساوي 30.",
-  },
-  {
-    question: "ما هو الجذر التربيعي للعدد 81؟",
-    options: ["8", "9", "7", "11"],
-    correctIndex: 1,
-    explanation: "9 × 9 = 81، إذن الجذر هو 9.",
-  },
-];
-
-const DEFAULT_CODE_QUESTIONS: GameQuestion[] = [
-  {
-    question: "ما هي مخرجات الكود التالي في بايثون: print(10 // 3)؟",
-    options: ["3.33", "3", "1", "4"],
-    correctIndex: 1,
-    explanation: "العلامة // تمثل القسمة الصحيحة (بدون باقي)، والناتج هو 3.",
-  },
-  {
-    question: "أي مما يلي يُستخدم لتعريف دالة (Function) في لغة بايثون؟",
-    options: ["function", "def", "func", "define"],
-    correctIndex: 1,
-    explanation: "نستخدم الكلمة المفتاحية def لتعريف الدوال في بايثون.",
-  },
-  {
-    question: "ما هي الطريقة الصحيحة لإضافة عنصر للقائمة (List) في بايثون؟",
-    options: [
-      "list.add(item)",
-      "list.append(item)",
-      "list.insert(item)",
-      "list.push(item)",
-    ],
-    correctIndex: 1,
-    explanation: "تُستخدم الدالة append لإضافة عنصر لنهاية القائمة.",
-  },
-  {
-    question: "ماذا تعني الحلقة التكرارية for i in range(5)؟",
-    options: [
-      "تتكرر من 1 إلى 5",
-      "تتكرر 5 مرات بدءاً من 0 إلى 4",
-      "تتكرر من 0 إلى 5",
-      "تتكرر لمالانهاية",
-    ],
-    correctIndex: 1,
-    explanation: "range(5) تولد تسلسلاً من 0 إلى 4 وتكرر الحلقة 5 مرات.",
-  },
-  {
-    question: "ما نوع البيانات للمتغير x = 5.5؟",
-    options: ["int", "float", "str", "boolean"],
-    correctIndex: 1,
-    explanation: "الأرقام العشرية في البرمجة تسمى float.",
-  },
-];
-
-const DEFAULT_SCIENCE_QUESTIONS: GameQuestion[] = [
-  {
-    question: "ما هو الغاز الأساسي المساعد على الاشتعال والتنفس؟",
-    options: ["النيتروجين", "الأكسجين", "ثاني أكسيد الكربون", "الهيدروجين"],
-    correctIndex: 1,
-    explanation: "الأكسجين غاز يساعد على الاشتعال وهو أساسي للتنفس.",
-  },
-  {
-    question: "ما هي الوحدة الأساسية لقياس القوة في الفيزياء؟",
-    options: ["الوات", "النيوتن", "الجول", "الكيلوجرام"],
-    correctIndex: 1,
-    explanation: "تُقاس القوة بوحدة النيوتن تقديراً للعالم إسحاق نيوتن.",
-  },
-  {
-    question: "ما هي الصيغة الكيميائية للماء؟",
-    options: ["CO2", "H2O", "NaCl", "O2"],
-    correctIndex: 1,
-    explanation: "يتكون الماء من ذرتي هيدروجين وذرة أكسجين H2O.",
-  },
-  {
-    question: "أين تقع الغدة الدرقية في جسم الإنسان؟",
-    options: ["في الصدر", "في الرقبة", "في البطن", "في الرأس"],
-    correctIndex: 1,
-    explanation: "تقع الغدة الدرقية في الجزء الأمامي من الرقبة أسفل حنجرة الصوت.",
-  },
-  {
-    question: "أي الكواكب هو الأقرب إلى الشمس؟",
-    options: ["الزهرة", "عطارد", "المريخ", "المشتري"],
-    correctIndex: 1,
-    explanation: "عطارد هو الكوكب الأقرب للشمس في المجموعة الشمسية.",
-  },
-];
-
 export default function GamesPortal({
   currentStudent,
   isGuestMode = false,
@@ -243,73 +133,14 @@ export default function GamesPortal({
 }: GamesPortalProps) {
   const effectiveGuest = isGuestMode || !currentStudent;
 
-  // Built-in standard challenges (open to everyone)
-  const defaultChallenges: CustomChallenge[] = useMemo(
-    () => [
-      {
-        id: "math-default",
-        title: "تحدي الرياضيات السريع",
-        description:
-          "اختبر سرعتك الحسابية وقدراتك العقلية في حل المعادلات الأساسية والجبر تحت ضغط الوقت.",
-        pointsPerQuestion: 15,
-        timePerQuestion: 12,
-        questionsCount: 5,
-        iconType: "brain",
-        badgeText: "5 أسئلة متدرجة الصعوبة",
-        allowMultipleAttempts: true,
-        visibility: "public",
-        colorTheme: "amber",
-        questions: DEFAULT_MATH_QUESTIONS,
-        createdAt: "2026-01-01",
-      },
-      {
-        id: "code-default",
-        title: "منطق البرمجة (Python)",
-        description:
-          "طوّر مهاراتك في التفكير المنطقي ولغة بايثون. تعلم كيفية قراءة الكود وتوقع المخرجات والحلول البرمجية.",
-        pointsPerQuestion: 20,
-        timePerQuestion: 12,
-        questionsCount: 5,
-        iconType: "code",
-        badgeText: "للمبتدئين والمحترفين",
-        allowMultipleAttempts: true,
-        visibility: "public",
-        colorTheme: "blue",
-        questions: DEFAULT_CODE_QUESTIONS,
-        createdAt: "2026-01-01",
-      },
-      {
-        id: "science-default",
-        title: "مختبر العلوم والفيزياء",
-        description:
-          "اكتشف أسرار الطبيعة والفيزياء والكيمياء عبر أسئلة علمية شيقة تغذي العقل وتعطيك نقاطاً سريعة.",
-        pointsPerQuestion: 15,
-        timePerQuestion: 12,
-        questionsCount: 5,
-        iconType: "science",
-        badgeText: "حقائق وتجارب تفاعلية",
-        allowMultipleAttempts: true,
-        visibility: "public",
-        colorTheme: "emerald",
-        questions: DEFAULT_SCIENCE_QUESTIONS,
-        createdAt: "2026-01-01",
-      },
-    ],
-    []
-  );
-
-  // Guests only see built-in public challenges + director challenges with visibility === 'public'
-  const visibleCustomChallenges = useMemo(() => {
+  // Guests only see Director-created challenges with visibility === 'public';
+  // School students see all Director-created challenges (both public and school_only).
+  const allChallenges = useMemo(() => {
     if (effectiveGuest) {
       return customChallenges.filter((c) => c.visibility === "public");
     }
     return customChallenges;
   }, [customChallenges, effectiveGuest]);
-
-  const allChallenges = useMemo(
-    () => [...visibleCustomChallenges, ...defaultChallenges],
-    [visibleCustomChallenges, defaultChallenges]
-  );
 
   // Deduplicated combined leaderboard records (school + public)
   const mergedRecords = useMemo(() => {
@@ -810,9 +641,20 @@ export default function GamesPortal({
         {!activeChallenge ? (
           <div>
             {displayedChallenges.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center text-slate-500 text-xs">
-                <Gamepad2 className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-                <p className="font-bold text-slate-700">لا توجد مسابقات متاحة في هذا التصنيف حالياً.</p>
+              <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center text-slate-500 text-xs space-y-2">
+                <Gamepad2 className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+                <p className="font-bold text-sm text-slate-800">
+                  {allChallenges.length === 0
+                    ? effectiveGuest
+                      ? "لا توجد مسابقات عامة منشورة حالياً."
+                      : "لا توجد مسابقات منشورة من قبل إدارة المدرسة حالياً."
+                    : "لا توجد مسابقات متاحة في هذا التصنيف حالياً."}
+                </p>
+                <p className="text-slate-500 max-w-md mx-auto leading-relaxed">
+                  {allChallenges.length === 0
+                    ? "ستظهر هنا جميع المسابقات والتحديات التعليمية فور نشرها من لوحة إدارة المدرسة."
+                    : "جرّب اختيار تصنيف آخر لعرض المسابقات المتاحة."}
+                </p>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">

@@ -48,6 +48,7 @@ import {
   CustomChallenge,
   GamePlayRecord,
   MonthlyChampion,
+  StudentRegistrationRequest,
 } from "../types";
 import {
   DEFAULT_SCHOOL_LOGO,
@@ -303,7 +304,25 @@ export async function resolveFirebaseUserRole(user: User): Promise<ResolvedFireb
 }
 
 export async function signInWithGoogleFirebase(): Promise<ResolvedFirebaseIdentity> {
-  const result = await signInWithPopup(auth, googleProvider);
+  let result;
+  try {
+    result = await signInWithPopup(auth, googleProvider);
+  } catch (err: any) {
+    const code = err?.code || "";
+    if (code === "auth/unauthorized-domain") {
+      const host = typeof window !== "undefined" ? window.location.hostname : "";
+      throw new Error(
+        `هذا النطاق (${host}) غير مُضاف بعد في النطاقات المصرح بها (Authorized domains) داخل Firebase Authentication. أضف النطاق (${host}) في إعدادات Firebase ثم أعد المحاولة.`
+      );
+    }
+    if (code === "auth/popup-blocked") {
+      throw new Error("المتصفح منع نافذة تسجيل الدخول المنبثقة. يرجى السماح بالنوافذ المنبثقة ثم المحاولة مجدداً.");
+    }
+    if (code === "auth/popup-closed-by-user") {
+      throw new Error("تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.");
+    }
+    throw err;
+  }
   try {
     return await resolveFirebaseUserRole(result.user);
   } catch (err) {
@@ -756,6 +775,7 @@ export async function loadRoleSchoolData(
   let gamePlayRecords: GamePlayRecord[] = [];
   let publicGameRecords: GamePlayRecord[] = [];
   let monthlyChampions: MonthlyChampion[] = [];
+  let registrationRequests: StudentRegistrationRequest[] = [];
 
   if (role === "director") {
     const [
@@ -769,6 +789,7 @@ export async function loadRoleSchoolData(
       gpSnap,
       pubGpSnap,
       mcSnap,
+      regSnap,
     ] = await Promise.all([
       getDocs(query(collection(db, "students"), limit(500))).catch((e) =>
         handleFirestoreError(e, OperationType.LIST, "students")
@@ -796,7 +817,14 @@ export async function loadRoleSchoolData(
       getDocs(query(collection(db, "monthly_champions"), limit(100))).catch((e) =>
         handleFirestoreError(e, OperationType.LIST, "monthly_champions")
       ),
+      getDocs(query(collection(db, "registration_requests"), limit(300))).catch(() => null),
     ]);
+
+    if (regSnap) {
+      registrationRequests = regSnap.docs
+        .map(mapRegistrationRequestDoc)
+        .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+    }
 
     if (dirSnap) {
       directors = await Promise.all(
@@ -1107,6 +1135,7 @@ export async function loadRoleSchoolData(
     gamePlayRecords,
     publicGameRecords,
     monthlyChampions,
+    registrationRequests,
     _isFromCloud: true,
   };
 }
@@ -1240,6 +1269,60 @@ export function subscribeAttendanceLive(
     (error) => {
       try {
         handleFirestoreError(error, OperationType.LIST, "attendance");
+      } catch (wrapped) {
+        if (onErr && wrapped instanceof Error) onErr(wrapped);
+      }
+    }
+  );
+}
+
+function mapRegistrationRequestDoc(d: any): StudentRegistrationRequest {
+  const x = d.data();
+  return {
+    id: d.id,
+    name: x.name || "",
+    nickname: x.nickname || "",
+    email: String(x.email || "").toLowerCase(),
+    gradeLevel: x.gradeLevel || "",
+    gradeLevelName: x.gradeLevelName || "",
+    gender: x.gender === "female" ? "female" : "male",
+    birthDate: x.birthDate || "",
+    phoneNumber: x.phoneNumber || "",
+    guardianName: x.guardianName || "",
+    region: x.region || "",
+    alley: x.alley || "",
+    street: x.street || "",
+    houseNumber: x.houseNumber || "",
+    notes: x.notes || "",
+    status: x.status === "approved" || x.status === "rejected" ? x.status : "pending",
+    reviewedByName: x.reviewedByName || undefined,
+    reviewedByUid: x.reviewedByUid || undefined,
+    rejectionReason: x.rejectionReason || undefined,
+    approvedStudentId: x.approvedStudentId || undefined,
+    createdAt: x.createdAt?.toDate ? x.createdAt.toDate().toISOString() : undefined,
+    updatedAt: x.updatedAt?.toDate ? x.updatedAt.toDate().toISOString() : undefined,
+  };
+}
+
+/**
+ * Live bounded onSnapshot subscription for incoming student registration requests (Director only).
+ */
+export function subscribeRegistrationRequestsLive(
+  onData: (requests: StudentRegistrationRequest[]) => void,
+  onErr?: (err: Error) => void
+): Unsubscribe {
+  const q = query(collection(db, "registration_requests"), limit(300));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs
+        .map(mapRegistrationRequestDoc)
+        .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, "registration_requests");
       } catch (wrapped) {
         if (onErr && wrapped instanceof Error) onErr(wrapped);
       }
@@ -2279,6 +2362,7 @@ export async function fsLoadPublicGamesPortalData(): Promise<{
   settings: SchoolSettings;
   customChallenges: CustomChallenge[];
   publicGameRecords: GamePlayRecord[];
+  classesList: ClassEntity[];
 }> {
   let settings: SchoolSettings = { ...DEFAULT_SETTINGS };
   try {
@@ -2300,8 +2384,9 @@ export async function fsLoadPublicGamesPortalData(): Promise<{
 
   let customChallenges: CustomChallenge[] = [];
   let publicGameRecords: GamePlayRecord[] = [];
+  let classesList: ClassEntity[] = [];
   try {
-    const [chSnap, pubSnap] = await Promise.all([
+    const [chSnap, pubSnap, clsSnap] = await Promise.all([
       getDocs(
         query(collection(db, "custom_challenges"), where("visibility", "==", "public"), limit(100))
       ).catch(() => null),
@@ -2312,14 +2397,23 @@ export async function fsLoadPublicGamesPortalData(): Promise<{
           limit(500)
         )
       ).catch(() => null),
+      getDocs(
+        query(collection(db, "classes"), where("gender", "in", ["boys", "girls"]), limit(200))
+      ).catch(() => null),
     ]);
     if (chSnap) customChallenges = chSnap.docs.map(mapChallengeDoc);
     if (pubSnap) publicGameRecords = pubSnap.docs.map(mapPublicGamePlayDoc);
+    if (clsSnap) {
+      classesList = clsSnap.docs.map((d) => {
+        const x = d.data();
+        return { id: d.id, name: x.name, gender: x.gender === "girls" ? "girls" : "boys" };
+      });
+    }
   } catch {
     // Ignore transient offline errors
   }
 
-  return { settings, customChallenges, publicGameRecords };
+  return { settings, customChallenges, publicGameRecords, classesList };
 }
 
 /**
@@ -2586,5 +2680,248 @@ export async function fsResetMonthlyPoints(
     return { championRecord, resetStudents };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, "monthly_champions");
+  }
+}
+
+// ============================================================================
+// Public Student Registration Requests & Director Approval Workflow
+// ============================================================================
+
+export async function fsSubmitStudentRegistrationRequest(input: {
+  name: string;
+  nickname?: string;
+  email: string;
+  gradeLevel: string;
+  gradeLevelName?: string;
+  gender: "male" | "female";
+  birthDate?: string;
+  phoneNumber: string;
+  guardianName?: string;
+  region?: string;
+  alley?: string;
+  street?: string;
+  houseNumber?: string;
+  notes?: string;
+}): Promise<StudentRegistrationRequest> {
+  const name = clampText(input.name, 150, "");
+  const emailLower = clampText(input.email, 200, "").toLowerCase();
+  const phoneNumber = clampText(input.phoneNumber, 40, "");
+  const gradeLevel = clampText(input.gradeLevel, 128, "");
+
+  if (name.length < 2) {
+    throw new Error("يرجى إدخال اسم الطالب الكامل (حرفين على الأقل).");
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailLower)) {
+    throw new Error("يرجى إدخال بريد إلكتروني صحيح (يُفضّل حساب Gmail حقيقي للدخول عبر Google).");
+  }
+  if (phoneNumber.length < 6) {
+    throw new Error("يرجى إدخال رقم هاتف صالح للتواصل.");
+  }
+  if (!gradeLevel) {
+    throw new Error("يرجى اختيار الصف الدراسي المطلوب.");
+  }
+
+  const requestId = toSafeDocId(
+    `req-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+    "req"
+  );
+
+  const payload: Record<string, unknown> = {
+    id: requestId,
+    name,
+    nickname: clampText(input.nickname, 100, ""),
+    email: emailLower,
+    gradeLevel,
+    gradeLevelName: clampText(input.gradeLevelName, 120, ""),
+    gender: input.gender === "female" ? "female" : "male",
+    birthDate: clampText(input.birthDate, 30, ""),
+    phoneNumber,
+    guardianName: clampText(input.guardianName, 150, ""),
+    region: clampText(input.region, 100, ""),
+    alley: clampText(input.alley, 60, ""),
+    street: clampText(input.street, 60, ""),
+    houseNumber: clampText(input.houseNumber, 60, ""),
+    notes: clampText(input.notes, 500, ""),
+    status: "pending",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, "registration_requests", requestId), payload);
+    const nowIso = new Date().toISOString();
+    return {
+      id: requestId,
+      name,
+      nickname: String(payload.nickname),
+      email: emailLower,
+      gradeLevel,
+      gradeLevelName: String(payload.gradeLevelName),
+      gender: payload.gender as "male" | "female",
+      birthDate: String(payload.birthDate),
+      phoneNumber,
+      guardianName: String(payload.guardianName),
+      region: String(payload.region),
+      alley: String(payload.alley),
+      street: String(payload.street),
+      houseNumber: String(payload.houseNumber),
+      notes: String(payload.notes),
+      status: "pending",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `registration_requests/${requestId}`);
+  }
+}
+
+export async function fsApproveStudentRegistrationRequest(
+  req: StudentRegistrationRequest,
+  options: {
+    gradeLevelOverride?: string;
+    gradeLevelNameOverride?: string;
+    reviewerName: string;
+    currentStudentCount: number;
+  }
+): Promise<{ student: Student; updatedRequest: StudentRegistrationRequest }> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error("غير مصرح بتنفيذ هذه العملية قبل تسجيل الدخول.");
+  }
+
+  const emailLower = clampText(req.email, 200, "").toLowerCase();
+  const gradeLevel = clampText(options.gradeLevelOverride || req.gradeLevel, 128, "عام");
+  const gradeLevelName = clampText(
+    options.gradeLevelNameOverride !== undefined ? options.gradeLevelNameOverride : req.gradeLevelName,
+    120,
+    ""
+  );
+  const reviewerName = clampText(options.reviewerName, 150, "المدير العام");
+  const newStudentId = toSafeDocId(`student-${Date.now()}-${Math.floor(Math.random() * 1000)}`, "student");
+  const inviteId = await hashEmailForInvite(emailLower);
+
+  const student: Student = {
+    id: newStudentId,
+    name: clampText(req.name, 150, "طالب جديد"),
+    nickname: clampText(req.nickname, 100, ""),
+    email: emailLower,
+    gradeLevel,
+    avatar: DEFAULT_STUDENT_AVATAR,
+    gender: req.gender === "female" ? "female" : "male",
+    birthDate: clampText(req.birthDate, 30, ""),
+    phoneNumber: clampText(req.phoneNumber, 40, ""),
+    region: clampText(req.region, 100, ""),
+    alley: clampText(req.alley, 60, ""),
+    street: clampText(req.street, 60, ""),
+    houseNumber: clampText(req.houseNumber, 60, ""),
+    gamePoints: 0,
+    gameLevel: 1,
+    currentRank: options.currentStudentCount + 1,
+    attendancePercentage: 100,
+    absentDaysCount: 0,
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, "students", newStudentId), {
+      id: student.id,
+      name: student.name,
+      nickname: student.nickname || "",
+      gradeLevel: student.gradeLevel,
+      avatar: student.avatar,
+      gender: student.gender,
+      gamePoints: 0,
+      gameLevel: 1,
+      currentRank: student.currentRank,
+      attendancePercentage: 100,
+      absentDaysCount: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, "students", newStudentId, "private", "info"), {
+      email: emailLower,
+      phoneNumber: student.phoneNumber || "",
+      birthDate: student.birthDate || "",
+      region: student.region || "",
+      alley: student.alley || "",
+      street: student.street || "",
+      houseNumber: student.houseNumber || "",
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, "role_invites", inviteId), {
+      id: inviteId,
+      email: emailLower,
+      role: "student",
+      linkedEntityId: newStudentId,
+      displayName: student.name,
+      createdAt: serverTimestamp(),
+    });
+    batch.update(doc(db, "registration_requests", req.id), {
+      gradeLevel,
+      gradeLevelName,
+      status: "approved",
+      reviewedByUid: uid,
+      reviewedByName: reviewerName,
+      approvedStudentId: newStudentId,
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+
+    return {
+      student,
+      updatedRequest: {
+        ...req,
+        gradeLevel,
+        gradeLevelName,
+        status: "approved",
+        reviewedByUid: uid,
+        reviewedByName: reviewerName,
+        approvedStudentId: newStudentId,
+        updatedAt: new Date().toISOString(),
+      },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `registration_requests/${req.id}`);
+  }
+}
+
+export async function fsRejectStudentRegistrationRequest(
+  req: StudentRegistrationRequest,
+  reviewerName: string,
+  rejectionReason?: string
+): Promise<StudentRegistrationRequest> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error("غير مصرح بتنفيذ هذه العملية قبل تسجيل الدخول.");
+  }
+  const safeReviewer = clampText(reviewerName, 150, "المدير العام");
+  const safeReason = clampText(rejectionReason, 300, "");
+  try {
+    await updateDoc(doc(db, "registration_requests", req.id), {
+      status: "rejected",
+      reviewedByUid: uid,
+      reviewedByName: safeReviewer,
+      rejectionReason: safeReason,
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ...req,
+      status: "rejected",
+      reviewedByUid: uid,
+      reviewedByName: safeReviewer,
+      rejectionReason: safeReason,
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `registration_requests/${req.id}`);
+  }
+}
+
+export async function fsDeleteStudentRegistrationRequest(requestId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, "registration_requests", requestId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `registration_requests/${requestId}`);
   }
 }

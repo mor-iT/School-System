@@ -928,6 +928,111 @@
         }
       },
       "required": ["id", "monthName", "year", "date", "champion", "createdByUid", "createdAt"]
+    },
+    "StudentRegistrationRequest": {
+      "title": "StudentRegistrationRequest",
+      "description": "Publicly submitted student enrollment application awaiting Director review, approval, or rejection.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "nickname": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200
+        },
+        "gradeLevel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "gradeLevelName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female"]
+        },
+        "birthDate": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "phoneNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 40
+        },
+        "guardianName": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "alley": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "street": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "houseNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "reviewedByName": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "reviewedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "approvedStudentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "email", "gradeLevel", "gender", "phoneNumber", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1014,6 +1119,10 @@
     "/monthly_champions/{championId}": {
       "schema": { "$ref": "#/entities/MonthlyChampion" },
       "description": "Archived monthly game champions."
+    },
+    "/registration_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/StudentRegistrationRequest" },
+      "description": "Blind-dropbox student registration requests readable and reviewable strictly by Directors."
     }
   }
 }

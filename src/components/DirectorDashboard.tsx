@@ -8,11 +8,12 @@ import {
   Building2, Users, Shield, Sliders, PlusCircle, Trash2, LogOut, CheckCircle2, 
   Search, X, Printer, Calendar, Star, MapPin, Mail, Key, Phone, BookOpen, Clock, Edit, Menu,
   Gamepad2, Trophy, Crown, Brain, Code, Atom, Calculator, Sparkles, Award, Lock, RotateCcw, AlertCircle,
-  ClipboardCheck, Globe, School, Copy, Check, Download, ShieldCheck, RefreshCw
+  ClipboardCheck, Globe, School, Copy, Check, Download, ShieldCheck, RefreshCw, UserPlus, UserCheck, XCircle, FileText
 } from "lucide-react";
 import { 
   Director, Student, Teacher, ClassSession, Announcement, AttendanceRecord, 
-  GradeRecord, SchoolSettings, ClassEntity, SubjectEntity, CustomChallenge, GameQuestion, MonthlyChampion, GamePlayRecord 
+  GradeRecord, SchoolSettings, ClassEntity, SubjectEntity, CustomChallenge, GameQuestion, MonthlyChampion, GamePlayRecord,
+  StudentRegistrationRequest
 } from "../types";
 import type { InviteSyncReport } from "../lib/firebase";
 import DirectorAttendanceRegister from "./DirectorAttendanceRegister";
@@ -54,6 +55,7 @@ interface DirectorDashboardProps {
   gamePlayRecords?: GamePlayRecord[];
   publicGameRecords?: GamePlayRecord[];
   monthlyChampions?: MonthlyChampion[];
+  registrationRequests?: StudentRegistrationRequest[];
   onAddStudent: (student: any) => void;
   onDeleteStudent: (id: string) => void;
   onEditStudent: (id: string, student: any) => void;
@@ -72,6 +74,9 @@ interface DirectorDashboardProps {
   onAddCustomChallenge?: (challenge: CustomChallenge) => void;
   onDeleteCustomChallenge?: (id: string) => void;
   onDeletePublicGameRecord?: (id: string) => void;
+  onApproveRegistrationRequest?: (req: StudentRegistrationRequest, gradeLevelOverride?: string) => Promise<void> | void;
+  onRejectRegistrationRequest?: (req: StudentRegistrationRequest, reason?: string) => Promise<void> | void;
+  onDeleteRegistrationRequest?: (id: string) => Promise<void> | void;
   isLiveSynced?: boolean;
   onLogout?: () => void;
 }
@@ -92,6 +97,7 @@ export default function DirectorDashboard({
   gamePlayRecords = [],
   publicGameRecords = [],
   monthlyChampions = [],
+  registrationRequests = [],
   onAddStudent,
   onDeleteStudent,
   onEditStudent,
@@ -110,11 +116,25 @@ export default function DirectorDashboard({
   onAddCustomChallenge,
   onDeleteCustomChallenge,
   onDeletePublicGameRecord,
+  onApproveRegistrationRequest,
+  onRejectRegistrationRequest,
+  onDeleteRegistrationRequest,
   isLiveSynced = false,
   onLogout
 }: DirectorDashboardProps) {
-  const [activeTab, setActiveTab] = useState<"attendance_register" | "settings" | "students" | "teachers" | "directors" | "classes_subjects" | "announcements" | "challenges">("attendance_register");
+  const [activeTab, setActiveTab] = useState<"attendance_register" | "registration_requests" | "settings" | "students" | "teachers" | "directors" | "classes_subjects" | "announcements" | "challenges">("attendance_register");
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  // Student Registration Requests Queue State
+  const [regStatusFilter, setRegStatusFilter] = useState<"pending" | "approved" | "rejected" | "all">("pending");
+  const [regSearch, setRegSearch] = useState("");
+  const [regGradeOverrides, setRegGradeOverrides] = useState<Record<string, string>>({});
+  const [rejectingRequestId, setRejectingRequestId] = useState<string | null>(null);
+  const [rejectionReasonInput, setRejectionReasonInput] = useState("");
+  const [processingRequestId, setProcessingRequestId] = useState<string | null>(null);
+  const [copiedRegLink, setCopiedRegLink] = useState(false);
+
+  const pendingRegistrationCount = registrationRequests.filter((r) => r.status === "pending").length;
 
   // Instant client-side search over loaded students & teachers
   const [searchQuery, setSearchQuery] = useState("");
@@ -782,6 +802,25 @@ export default function DirectorDashboard({
             </button>
 
             <button
+              onClick={() => { setActiveTab("registration_requests"); setIsMobileMenuOpen(false); }}
+              className={`w-full flex items-center justify-between gap-2 px-4 py-3 rounded-xl text-xs font-bold transition ${
+                activeTab === "registration_requests"
+                  ? "bg-emerald-50 text-emerald-900 border border-emerald-200"
+                  : "text-slate-500 hover:bg-slate-50"
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <UserPlus className="w-4 h-4 text-emerald-700" />
+                <span>طلبات تسجيل الطلاب الجدد</span>
+              </span>
+              {pendingRegistrationCount > 0 && (
+                <span className="text-[10px] font-mono tabular-nums px-2 py-0.5 rounded-md bg-amber-500 text-white font-black">
+                  {pendingRegistrationCount}
+                </span>
+              )}
+            </button>
+
+            <button
               onClick={() => { setActiveTab("settings"); setIsMobileMenuOpen(false); }}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-xs font-bold transition ${
                 activeTab === "settings" ? "bg-blue-50 text-blue-700" : "text-slate-500 hover:bg-slate-50"
@@ -897,6 +936,474 @@ export default function DirectorDashboard({
             isLiveSynced={isLiveSynced}
           />
         )}
+
+        {/* Tab 0B: Incoming New Student Registration Requests Queue */}
+        {activeTab === "registration_requests" && (() => {
+          const pendingList = registrationRequests.filter((r) => r.status === "pending");
+          const approvedList = registrationRequests.filter((r) => r.status === "approved");
+          const rejectedList = registrationRequests.filter((r) => r.status === "rejected");
+
+          const searchLower = regSearch.trim().toLowerCase();
+          const filteredRequests = registrationRequests.filter((r) => {
+            if (regStatusFilter !== "all" && r.status !== regStatusFilter) return false;
+            if (!searchLower) return true;
+            return (
+              r.name.toLowerCase().includes(searchLower) ||
+              (r.nickname || "").toLowerCase().includes(searchLower) ||
+              r.email.toLowerCase().includes(searchLower) ||
+              (r.phoneNumber || "").toLowerCase().includes(searchLower) ||
+              (r.guardianName || "").toLowerCase().includes(searchLower)
+            );
+          });
+
+          const copyRegistrationLink = () => {
+            try {
+              const url = `${window.location.origin}${window.location.pathname}?mode=register`;
+              navigator.clipboard?.writeText(url);
+              setCopiedRegLink(true);
+              setTimeout(() => setCopiedRegLink(false), 2500);
+            } catch {
+              // Ignore clipboard errors
+            }
+          };
+
+          const existingStudentEmails = new Set(
+            students.map((s) => (s.email || "").trim().toLowerCase())
+          );
+
+          return (
+            <div className="space-y-6">
+              {/* Top Queue Header & Controls */}
+              <div className="bg-white rounded-3xl border border-slate-200/80 p-6 shadow-xs space-y-5">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+                  <div>
+                    <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                      <UserPlus className="w-5 h-5 text-emerald-700" />
+                      <span>طلبات تسجيل الطلاب الجدد (بانتظار موافقة الإدارة)</span>
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1">
+                      راجع استمارات التسجيل الواردة من الصفحة الرئيسية. عند الموافقة يتم إنشاء حساب الطالب تلقائياً وتفعيل دخوله بحساب Google.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={copyRegistrationLink}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-900 text-white hover:bg-emerald-800 text-xs font-bold transition cursor-pointer shrink-0"
+                  >
+                    {copiedRegLink ? (
+                      <>
+                        <Check className="w-4 h-4 text-amber-300" />
+                        <span>تم نسخ رابط استمارة التسجيل</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4" />
+                        <span>نسخ رابط تسجيل طالب جديد</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* KPI Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/70">
+                    <span className="block text-[11px] font-bold text-amber-800">قيد المراجعة</span>
+                    <span className="block text-2xl font-black text-amber-900 font-mono tabular-nums mt-0.5">
+                      {pendingList.length}
+                    </span>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/70">
+                    <span className="block text-[11px] font-bold text-emerald-800">تم قبولهم</span>
+                    <span className="block text-2xl font-black text-emerald-900 font-mono tabular-nums mt-0.5">
+                      {approvedList.length}
+                    </span>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-red-50/60 border border-red-200/70">
+                    <span className="block text-[11px] font-bold text-red-700">طلبات مرفوضة</span>
+                    <span className="block text-2xl font-black text-red-900 font-mono tabular-nums mt-0.5">
+                      {rejectedList.length}
+                    </span>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                    <span className="block text-[11px] font-bold text-slate-600">إجمالي الطلبات</span>
+                    <span className="block text-2xl font-black text-slate-900 font-mono tabular-nums mt-0.5">
+                      {registrationRequests.length}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Filter Tabs + Search */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                  <div className="inline-flex bg-slate-100 rounded-xl p-1 gap-1 self-start">
+                    {(
+                      [
+                        { id: "pending", label: `قيد المراجعة (${pendingList.length})` },
+                        { id: "approved", label: `تم القبول (${approvedList.length})` },
+                        { id: "rejected", label: `مرفوض (${rejectedList.length})` },
+                        { id: "all", label: "الكل" },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setRegStatusFilter(tab.id)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                          regStatusFilter === tab.id
+                            ? "bg-white text-slate-900 shadow-xs"
+                            : "text-slate-500 hover:text-slate-800"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative sm:w-72">
+                    <input
+                      type="text"
+                      value={regSearch}
+                      onChange={(e) => setRegSearch(e.target.value)}
+                      placeholder="ابحث بالاسم أو البريد أو الهاتف..."
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2 pl-3 pr-9 text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-emerald-100"
+                    />
+                    <Search className="w-4 h-4 text-slate-400 absolute top-1/2 right-3 -translate-y-1/2" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Requests List */}
+              {filteredRequests.length === 0 ? (
+                <div className="bg-white rounded-3xl border border-slate-200/80 p-12 text-center space-y-2">
+                  <FileText className="w-10 h-10 text-slate-300 mx-auto" />
+                  <p className="text-sm font-black text-slate-700">
+                    {regStatusFilter === "pending"
+                      ? "لا توجد طلبات تسجيل جديدة بانتظار المراجعة حالياً."
+                      : "لا توجد طلبات مطابقة لخيار البحث أو التصفية الحالي."}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    أي استمارة يقدمها طالب جديد من الصفحة الرئيسية ستظهر هنا تلقائياً وفوراً.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {filteredRequests.map((req) => {
+                    const isPending = req.status === "pending";
+                    const isApproved = req.status === "approved";
+                    const isRejected = req.status === "rejected";
+                    const isBusy = processingRequestId === req.id;
+
+                    const classMatch = classesList.find((c) => c.id === req.gradeLevel);
+                    const defaultClassId =
+                      regGradeOverrides[req.id] ||
+                      (classMatch ? classMatch.id : classesList[0]?.id || req.gradeLevel);
+
+                    const emailAlreadyExists =
+                      isPending && existingStudentEmails.has(req.email.trim().toLowerCase());
+                    const placeholderEmail = isNonGooglePlaceholderEmail(req.email);
+                    const formattedDate = req.createdAt
+                      ? new Date(req.createdAt).toLocaleString("ar-IQ", {
+                          year: "numeric",
+                          month: "short",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      : "—";
+                    const addressParts = [
+                      req.region && `المنطقة: ${req.region}`,
+                      req.alley && `زقاق: ${req.alley}`,
+                      req.street && `شارع: ${req.street}`,
+                      req.houseNumber && `دار: ${req.houseNumber}`,
+                    ].filter(Boolean);
+
+                    return (
+                      <article
+                        key={req.id}
+                        className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 shadow-xs space-y-4"
+                      >
+                        {/* Header Row */}
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="text-base font-black text-slate-900">
+                                {req.name}
+                                {req.nickname ? ` (${req.nickname})` : ""}
+                              </h4>
+                              <span
+                                className={`text-[11px] font-bold px-2.5 py-0.5 rounded-md ${
+                                  isPending
+                                    ? "bg-amber-100 text-amber-900"
+                                    : isApproved
+                                    ? "bg-emerald-100 text-emerald-900"
+                                    : "bg-red-100 text-red-800"
+                                }`}
+                              >
+                                {isPending
+                                  ? "قيد المراجعة"
+                                  : isApproved
+                                  ? "تم القبول والتفعيل"
+                                  : "تم الرفض"}
+                              </span>
+                              <span className="text-[11px] font-bold text-slate-500">
+                                {req.gender === "female" ? "أنثى (بنات)" : "ذكر (بنين)"}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-1">
+                              <span>تاريخ التقديم: {formattedDate}</span>
+                              <span dir="ltr" className="font-mono text-slate-400">
+                                #{req.id}
+                              </span>
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              showConfirmModal(
+                                "حذف طلب التسجيل",
+                                `هل أنت متأكد من حذف استمارة الطالب (${req.name}) من سجل الطلبات؟`,
+                                async () => {
+                                  if (onDeleteRegistrationRequest) {
+                                    setProcessingRequestId(req.id);
+                                    try {
+                                      await onDeleteRegistrationRequest(req.id);
+                                    } finally {
+                                      setProcessingRequestId(null);
+                                    }
+                                  }
+                                }
+                              );
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 transition cursor-pointer self-start"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>حذف</span>
+                          </button>
+                        </div>
+
+                        {/* Details Grid */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                            <span className="text-[10px] font-bold text-slate-400 block mb-0.5">
+                              البريد الإلكتروني (حساب Google)
+                            </span>
+                            <span dir="ltr" className="font-mono font-bold text-slate-800 block truncate">
+                              {req.email}
+                            </span>
+                            {emailAlreadyExists && (
+                              <span className="block text-[10px] font-bold text-red-600 mt-1">
+                                تنبيه: هذا البريد مسجّل مسبقاً لطالب حالي في المدرسة!
+                              </span>
+                            )}
+                            {!emailAlreadyExists && placeholderEmail && (
+                              <span className="block text-[10px] font-bold text-amber-700 mt-1">
+                                تنبيه: يبدو أنه ليس بريد Gmail حقيقي.
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                            <span className="text-[10px] font-bold text-slate-400 block mb-0.5">
+                              رقم الهاتف وولي الأمر
+                            </span>
+                            <span dir="ltr" className="font-mono font-bold text-slate-800 inline-block">
+                              {req.phoneNumber || "—"}
+                            </span>
+                            {req.guardianName && (
+                              <span className="block text-[11px] font-bold text-slate-600 mt-0.5">
+                                ولي الأمر: {req.guardianName}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                            <span className="text-[10px] font-bold text-slate-400 block mb-0.5">
+                              الصف المطلوب وتاريخ الميلاد
+                            </span>
+                            <span className="font-bold text-slate-800 block">
+                              {classMatch?.name || req.gradeLevelName || req.gradeLevel}
+                            </span>
+                            {req.birthDate && (
+                              <span className="block text-[11px] text-slate-500 mt-0.5">
+                                الميلاد: {req.birthDate}
+                              </span>
+                            )}
+                          </div>
+
+                          {addressParts.length > 0 && (
+                            <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 sm:col-span-2 lg:col-span-3">
+                              <span className="text-[10px] font-bold text-slate-400 block mb-0.5">
+                                عنوان السكن
+                              </span>
+                              <span className="font-bold text-slate-700">
+                                {addressParts.join(" — ")}
+                              </span>
+                            </div>
+                          )}
+
+                          {req.notes && (
+                            <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 sm:col-span-2 lg:col-span-3">
+                              <span className="text-[10px] font-bold text-slate-400 block mb-0.5">
+                                ملاحظات الطالب / ولي الأمر
+                              </span>
+                              <p className="font-medium text-slate-700 leading-relaxed">
+                                {req.notes}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Review Decision Area */}
+                        {isPending ? (
+                          <div className="pt-3 border-t border-slate-100 space-y-3">
+                            <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+                              {classesList.length > 0 && (
+                                <label className="flex flex-col gap-1 md:w-72">
+                                  <span className="text-[11px] font-bold text-slate-600">
+                                    تأكيد أو تعديل الصف الدراسي عند القبول:
+                                  </span>
+                                  <select
+                                    value={defaultClassId}
+                                    onChange={(e) =>
+                                      setRegGradeOverrides((prev) => ({
+                                        ...prev,
+                                        [req.id]: e.target.value,
+                                      }))
+                                    }
+                                    className="bg-slate-50 border border-slate-200 rounded-xl py-2 px-3 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-emerald-200"
+                                  >
+                                    {classesList.map((c) => (
+                                      <option key={c.id} value={c.id}>
+                                        {c.name} ({c.gender === "girls" ? "بنات" : "بنين"})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              )}
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isBusy || emailAlreadyExists}
+                                  onClick={async () => {
+                                    if (!onApproveRegistrationRequest) return;
+                                    setProcessingRequestId(req.id);
+                                    try {
+                                      await onApproveRegistrationRequest(req, defaultClassId);
+                                    } finally {
+                                      setProcessingRequestId(null);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-black transition cursor-pointer shadow-xs"
+                                >
+                                  {isBusy ? (
+                                    <RefreshCw className="w-4 h-4 animate-spin" />
+                                  ) : (
+                                    <UserCheck className="w-4 h-4" />
+                                  )}
+                                  <span>موافقة وقبول الطالب</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    if (rejectingRequestId === req.id) {
+                                      setRejectingRequestId(null);
+                                      setRejectionReasonInput("");
+                                    } else {
+                                      setRejectingRequestId(req.id);
+                                      setRejectionReasonInput("");
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold transition cursor-pointer"
+                                >
+                                  <XCircle className="w-4 h-4" />
+                                  <span>رفض الطلب</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Optional Inline Rejection Reason Box */}
+                            {rejectingRequestId === req.id && (
+                              <div className="p-4 rounded-2xl bg-red-50/70 border border-red-200 space-y-3">
+                                <label className="block text-xs font-bold text-red-900">
+                                  سبب الرفض (اختياري — يُحفظ في سجل الإدارة):
+                                </label>
+                                <input
+                                  type="text"
+                                  value={rejectionReasonInput}
+                                  onChange={(e) => setRejectionReasonInput(e.target.value)}
+                                  placeholder="مثال: اكتمل العدد في الصف أو البيانات غير مكتملة..."
+                                  maxLength={300}
+                                  className="w-full bg-white border border-red-200 rounded-xl py-2 px-3 text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-red-200"
+                                />
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRejectingRequestId(null);
+                                      setRejectionReasonInput("");
+                                    }}
+                                    className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-white cursor-pointer"
+                                  >
+                                    إلغاء
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={async () => {
+                                      if (!onRejectRegistrationRequest) return;
+                                      setProcessingRequestId(req.id);
+                                      try {
+                                        await onRejectRegistrationRequest(
+                                          req,
+                                          rejectionReasonInput.trim()
+                                        );
+                                        setRejectingRequestId(null);
+                                        setRejectionReasonInput("");
+                                      } finally {
+                                        setProcessingRequestId(null);
+                                      }
+                                    }}
+                                    className="px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-black cursor-pointer"
+                                  >
+                                    تأكيد رفض الطلب
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                            <span>
+                              تمت المراجعة بواسطة:{" "}
+                              <strong className="text-slate-700">
+                                {req.reviewedByName || "إدارة المدرسة"}
+                              </strong>
+                            </span>
+                            {isRejected && req.rejectionReason && (
+                              <span className="text-red-700 font-bold">
+                                سبب الرفض: {req.rejectionReason}
+                              </span>
+                            )}
+                            {isApproved && (
+                              <span className="text-emerald-700 font-bold">
+                                تم إنشاء حساب الطالب وإضافته إلى قائمة الطلاب وتفعيل دخوله بـ Google.
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Tab 1: Settings Form */}
         {activeTab === "settings" && (
@@ -2822,11 +3329,7 @@ export default function DirectorDashboard({
 
             {/* Unified Competition Results Table (School Students + External Guests) */}
             {(() => {
-              const titleMap = new Map<string, string>([
-                ["math-default", "تحدي الرياضيات السريع"],
-                ["code-default", "منطق البرمجة (Python)"],
-                ["science-default", "مختبر العلوم والفيزياء"],
-              ]);
+              const titleMap = new Map<string, string>();
               customChallenges.forEach((c) => titleMap.set(c.id, c.title));
 
               const dedupMap = new Map<string, GamePlayRecord & { _isPublicDoc?: boolean }>();
@@ -2878,9 +3381,6 @@ export default function DirectorDashboard({
                         className="bg-slate-50 border border-slate-200 rounded-xl py-2 px-3 text-xs font-bold text-slate-700 outline-none"
                       >
                         <option value="all">جميع المسابقات</option>
-                        <option value="math-default">تحدي الرياضيات السريع</option>
-                        <option value="code-default">منطق البرمجة (Python)</option>
-                        <option value="science-default">مختبر العلوم والفيزياء</option>
                         {customChallenges.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.title}

@@ -15,8 +15,13 @@ import {
   GamePlayRecord,
   AttendanceRecord,
   GradeRecord,
+  ClassEntity,
+  StudentRegistrationRequest,
 } from "./types";
 import LoginPortal from "./components/LoginPortal";
+import StudentRegistrationView, {
+  StudentRegistrationPayload,
+} from "./components/StudentRegistrationView";
 import StudentDashboard from "./components/StudentDashboard";
 import TeacherDashboard from "./components/TeacherDashboard";
 import DirectorDashboard from "./components/DirectorDashboard";
@@ -33,6 +38,7 @@ import {
   firebaseSignOut,
   loadRoleSchoolData,
   subscribeAttendanceLive,
+  subscribeRegistrationRequestsLive,
   fsLoadPublicGamesPortalData,
   fsSubmitGuestGameRecord,
   fsDeletePublicGameRecord,
@@ -60,6 +66,10 @@ import {
   fsDeleteCustomChallenge,
   fsCompleteGameAtomic,
   fsResetMonthlyPoints,
+  fsSubmitStudentRegistrationRequest,
+  fsApproveStudentRegistrationRequest,
+  fsRejectStudentRegistrationRequest,
+  fsDeleteStudentRegistrationRequest,
 } from "./lib/firebase";
 import {
   DEFAULT_DIRECTOR_AVATAR,
@@ -161,12 +171,20 @@ export default function App() {
   const [publicSettings, setPublicSettings] = useState<SchoolSettings>(DEFAULT_SETTINGS);
   const [publicChallenges, setPublicChallenges] = useState<CustomChallenge[]>([]);
   const [publicGameRecords, setPublicGameRecords] = useState<GamePlayRecord[]>([]);
+  const [publicClassesList, setPublicClassesList] = useState<ClassEntity[]>([]);
   const [needsAdminSetup, setNeedsAdminSetup] = useState(false);
   const [serverAuthAvailable, setServerAuthAvailable] = useState(false);
   const [viewingGames, setViewingGames] = useState(false);
   const [viewingPublicGames, setViewingPublicGames] = useState<boolean>(() => {
     try {
       return new URLSearchParams(window.location.search).get("mode") === "games";
+    } catch {
+      return false;
+    }
+  });
+  const [viewingRegistration, setViewingRegistration] = useState<boolean>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("mode") === "register";
     } catch {
       return false;
     }
@@ -181,13 +199,16 @@ export default function App() {
     }, 3500);
   }, []);
 
-  // Load non-PII school branding, public competitions, and public leaderboard for guests
+  // Load non-PII school branding, public competitions, classes list, and public leaderboard for guests
   const loadPublicPortal = useCallback(async () => {
     try {
       const cloudPub = await fsLoadPublicGamesPortalData();
       setPublicSettings((prev) => ({ ...prev, ...cloudPub.settings }));
       setPublicChallenges(cloudPub.customChallenges);
       setPublicGameRecords(cloudPub.publicGameRecords);
+      if (Array.isArray(cloudPub.classesList)) {
+        setPublicClassesList(cloudPub.classesList);
+      }
     } catch {
       // Ignore cloud read error and attempt optional Express API fallback
     }
@@ -204,6 +225,9 @@ export default function App() {
         }
         if (Array.isArray(srv?.publicGameRecords) && srv.publicGameRecords.length > 0) {
           setPublicGameRecords((prev) => (prev.length > 0 ? prev : srv.publicGameRecords));
+        }
+        if (Array.isArray(srv?.classesList) && srv.classesList.length > 0) {
+          setPublicClassesList((prev) => (prev.length > 0 ? prev : srv.classesList));
         }
       }
     } catch {
@@ -329,6 +353,27 @@ export default function App() {
       setIsLiveSynced(false);
     };
   }, [sessionMode, userRole, linkedEntityId]);
+
+  // Realtime incoming student registration requests stream for Director in Firebase mode
+  useEffect(() => {
+    if (sessionMode !== "firebase" || userRole !== "director") {
+      return;
+    }
+
+    const unsubscribe = subscribeRegistrationRequestsLive(
+      (liveRequests) => {
+        setData((prev) => ({
+          ...prev,
+          registrationRequests: liveRequests,
+        }));
+      },
+      (err) => {
+        console.warn("Registration requests live stream interrupted:", err);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [sessionMode, userRole]);
 
   const handleGoogleLogin = async () => {
     const identity = await signInWithGoogleFirebase();
@@ -1098,6 +1143,137 @@ export default function App() {
     }
   };
 
+  // ============================================================================
+  // Public Student Self-Registration & Director Review Actions
+  // ============================================================================
+
+  const handleSubmitRegistrationRequest = async (
+    payload: StudentRegistrationPayload
+  ): Promise<StudentRegistrationRequest> => {
+    try {
+      return await fsSubmitStudentRegistrationRequest(payload);
+    } catch (fbErr) {
+      if (serverAuthAvailable) {
+        const res = await fetch("/api/public/registration-requests", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(body?.error || "تعذر إرسال طلب التسجيل حالياً.");
+        }
+        return body.request as StudentRegistrationRequest;
+      }
+      throw fbErr;
+    }
+  };
+
+  const handleApproveRegistrationRequest = async (
+    req: StudentRegistrationRequest,
+    gradeLevelOverride?: string
+  ) => {
+    const emailLower = (req.email || "").trim().toLowerCase();
+    const duplicate = data.students.some(
+      (s) => (s.email || "").trim().toLowerCase() === emailLower
+    );
+    if (duplicate) {
+      triggerFlashMessage(
+        "يوجد طالب مسجل مسبقاً بنفس البريد الإلكتروني. يرجى مراجعة قائمة الطلاب أو رفض الطلب المكرر."
+      );
+      return;
+    }
+
+    const resolvedClassId = gradeLevelOverride || req.gradeLevel;
+    const matchedClass = (data.classesList || []).find((c) => c.id === resolvedClassId);
+    const reviewerName = currentUser?.name || "المدير العام";
+
+    try {
+      if (sessionMode === "firebase") {
+        const { student, updatedRequest } = await fsApproveStudentRegistrationRequest(req, {
+          gradeLevelOverride: resolvedClassId,
+          gradeLevelNameOverride: matchedClass?.name || req.gradeLevelName || resolvedClassId,
+          reviewerName,
+          currentStudentCount: data.students.length,
+        });
+        setData((prev) => ({
+          ...prev,
+          students: recalculateRanks([...prev.students, student]),
+          registrationRequests: (prev.registrationRequests || []).map((r) =>
+            r.id === req.id ? updatedRequest : r
+          ),
+        }));
+      } else {
+        const res = await serverRequest(`/api/registration-requests/${req.id}/approve`, {
+          method: "POST",
+          body: JSON.stringify({
+            gradeLevel: resolvedClassId,
+            gradeLevelName: matchedClass?.name || req.gradeLevelName || resolvedClassId,
+          }),
+        });
+        const createdStudent = res.student as Student;
+        const updatedRequest = res.request as StudentRegistrationRequest;
+        setData((prev) => ({
+          ...prev,
+          students: recalculateRanks([...prev.students, createdStudent]),
+          registrationRequests: (prev.registrationRequests || []).map((r) =>
+            r.id === req.id ? updatedRequest : r
+          ),
+        }));
+      }
+      triggerFlashMessage(
+        `تمت الموافقة على الطالب (${req.name}) وإنشاء حسابه وتفعيل دخوله بحساب Google بنجاح.`
+      );
+    } catch (err: any) {
+      triggerFlashMessage(err?.message || "تعذر اعتماد طلب تسجيل الطالب.");
+    }
+  };
+
+  const handleRejectRegistrationRequest = async (
+    req: StudentRegistrationRequest,
+    reason?: string
+  ) => {
+    const reviewerName = currentUser?.name || "المدير العام";
+    try {
+      let updated: StudentRegistrationRequest;
+      if (sessionMode === "firebase") {
+        updated = await fsRejectStudentRegistrationRequest(req, reviewerName, reason);
+      } else {
+        const res = await serverRequest(`/api/registration-requests/${req.id}/reject`, {
+          method: "POST",
+          body: JSON.stringify({ rejectionReason: reason || "" }),
+        });
+        updated = res.request as StudentRegistrationRequest;
+      }
+      setData((prev) => ({
+        ...prev,
+        registrationRequests: (prev.registrationRequests || []).map((r) =>
+          r.id === req.id ? updated : r
+        ),
+      }));
+      triggerFlashMessage(`تم رفض طلب الطالب (${req.name}).`);
+    } catch (err: any) {
+      triggerFlashMessage(err?.message || "تعذر رفض طلب التسجيل.");
+    }
+  };
+
+  const handleDeleteRegistrationRequest = async (id: string) => {
+    try {
+      if (sessionMode === "firebase") {
+        await fsDeleteStudentRegistrationRequest(id);
+      } else {
+        await serverRequest(`/api/registration-requests/${id}`, { method: "DELETE" });
+      }
+      setData((prev) => ({
+        ...prev,
+        registrationRequests: (prev.registrationRequests || []).filter((r) => r.id !== id),
+      }));
+      triggerFlashMessage("تم حذف طلب التسجيل من السجل.");
+    } catch (err: any) {
+      triggerFlashMessage(err?.message || "تعذر حذف طلب التسجيل.");
+    }
+  };
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[#FAF8F3] flex flex-col items-center justify-center p-6 text-center">
@@ -1119,14 +1295,15 @@ export default function App() {
       : userRole === "director"
       ? DEFAULT_DIRECTOR_AVATAR
       : DEFAULT_STUDENT_AVATAR;
-  const isLoginScreen = (userRole === null || !currentUser) && !viewingPublicGames;
+  const isLoginScreen =
+    (userRole === null || !currentUser) && (!viewingPublicGames || viewingRegistration);
 
   return (
     <div
       className={`min-h-screen flex flex-col ${isLoginScreen ? "bg-[#FAF8F3]" : "bg-slate-50"}`}
       id="app-root"
     >
-      {/* Persistent Top Header (Hidden on full-bleed Login Portal) */}
+      {/* Persistent Top Header (Hidden on full-bleed Login Portal & Student Registration) */}
       {!isLoginScreen && (
         <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-50 print:hidden">
           <div className="max-w-6xl mx-auto px-4 py-3 flex flex-col sm:flex-row justify-between items-center gap-3">
@@ -1194,7 +1371,14 @@ export default function App() {
       {/* Main Content */}
       <div className="flex-grow">
         {userRole === null || !currentUser ? (
-          viewingPublicGames ? (
+          viewingRegistration ? (
+            <StudentRegistrationView
+              settings={publicSettings}
+              classesList={publicClassesList}
+              onSubmit={handleSubmitRegistrationRequest}
+              onBackToLogin={() => setViewingRegistration(false)}
+            />
+          ) : viewingPublicGames ? (
             <GamesPortal
               currentStudent={null}
               isGuestMode={true}
@@ -1209,12 +1393,16 @@ export default function App() {
               settings={publicSettings}
               needsAdminSetup={needsAdminSetup}
               serverAuthAvailable={serverAuthAvailable}
-              publicChallengesCount={publicChallenges.length + 3}
+              publicChallengesCount={publicChallenges.length}
               onGoogleLogin={handleGoogleLogin}
               onPasswordLogin={handlePasswordLogin}
               onClaimAdmin={handleClaimAdmin}
               onOpenPublicGames={() => {
                 setViewingPublicGames(true);
+                loadPublicPortal();
+              }}
+              onOpenStudentRegistration={() => {
+                setViewingRegistration(true);
                 loadPublicPortal();
               }}
             />
@@ -1289,6 +1477,7 @@ export default function App() {
                 gamePlayRecords={data.gamePlayRecords || []}
                 publicGameRecords={data.publicGameRecords || []}
                 monthlyChampions={data.monthlyChampions || []}
+                registrationRequests={data.registrationRequests || []}
                 onAddStudent={handleAddStudent}
                 onDeleteStudent={handleDeleteStudent}
                 onEditStudent={handleEditStudent}
@@ -1307,6 +1496,9 @@ export default function App() {
                 onAddCustomChallenge={handleAddCustomChallenge}
                 onDeleteCustomChallenge={handleDeleteCustomChallenge}
                 onDeletePublicGameRecord={handleDeletePublicGameRecord}
+                onApproveRegistrationRequest={handleApproveRegistrationRequest}
+                onRejectRegistrationRequest={handleRejectRegistrationRequest}
+                onDeleteRegistrationRequest={handleDeleteRegistrationRequest}
                 isLiveSynced={isLiveSynced}
                 onLogout={handleLogout}
               />

@@ -25,6 +25,7 @@ import {
   CustomChallenge,
   GamePlayRecord,
   MonthlyChampion,
+  StudentRegistrationRequest,
 } from "./src/types";
 
 interface StoredDirector extends Director {
@@ -46,6 +47,7 @@ interface StoredSchoolDB extends Omit<SchoolData, "directors" | "teachers" | "st
   gamePlayRecords: GamePlayRecord[];
   publicGameRecords: GamePlayRecord[];
   monthlyChampions: MonthlyChampion[];
+  registrationRequests?: StudentRegistrationRequest[];
 }
 
 interface SessionPayload {
@@ -352,6 +354,7 @@ function buildRoleScopedSchoolData(db: StoredSchoolDB, session: SessionPayload):
     gamePlayRecords: db.gamePlayRecords || [],
     publicGameRecords: db.publicGameRecords || [],
     monthlyChampions: db.monthlyChampions || [],
+    registrationRequests: session.role === "director" ? (db.registrationRequests || []) : [],
   };
 }
 
@@ -437,7 +440,162 @@ async function startServer() {
       },
       customChallenges: publicChallenges,
       publicGameRecords: (db.publicGameRecords || []).slice(0, 500),
+      classesList: db.classesList || [],
     });
+  });
+
+  // Public Student Registration Application (Blind drop-box: strictly creates pending request)
+  app.post("/api/public/registration-requests", (req, res) => {
+    const name = clampStr(req.body?.name, 150);
+    const email = clampStr(req.body?.email, 200).toLowerCase();
+    const phoneNumber = clampStr(req.body?.phoneNumber, 40);
+    const gradeLevel = clampStr(req.body?.gradeLevel, 128);
+    if (name.length < 2) {
+      res.status(400).json({ error: "يرجى إدخال اسم الطالب الكامل (حرفين على الأقل)" });
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: "يرجى إدخال بريد إلكتروني صحيح" });
+      return;
+    }
+    if (phoneNumber.length < 6) {
+      res.status(400).json({ error: "يرجى إدخال رقم هاتف صالح للتواصل" });
+      return;
+    }
+    if (!gradeLevel) {
+      res.status(400).json({ error: "يرجى اختيار الصف الدراسي المطلوب" });
+      return;
+    }
+
+    const db = readDB();
+    const nowIso = new Date().toISOString();
+    const requestDoc: StudentRegistrationRequest = {
+      id: `req-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+      name,
+      nickname: clampStr(req.body?.nickname, 100),
+      email,
+      gradeLevel,
+      gradeLevelName: clampStr(req.body?.gradeLevelName, 120),
+      gender: req.body?.gender === "female" ? "female" : "male",
+      birthDate: clampStr(req.body?.birthDate, 30),
+      phoneNumber,
+      guardianName: clampStr(req.body?.guardianName, 150),
+      region: clampStr(req.body?.region, 100),
+      alley: clampStr(req.body?.alley, 60),
+      street: clampStr(req.body?.street, 60),
+      houseNumber: clampStr(req.body?.houseNumber, 60),
+      notes: clampStr(req.body?.notes, 500),
+      status: "pending",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    db.registrationRequests = [requestDoc, ...(db.registrationRequests || [])].slice(0, 500);
+    writeDB(db);
+    res.json({ message: "تم إرسال طلب التسجيل إلى إدارة المدرسة بنجاح", request: requestDoc });
+  });
+
+  // Director Review Actions on Student Registration Requests
+  app.post("/api/registration-requests/:id/approve", requireAuth, requireRole("director"), (req: AuthedRequest, res) => {
+    const db = readDB();
+    const requests = db.registrationRequests || [];
+    const idx = requests.findIndex((r) => r.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: "طلب التسجيل غير موجود" });
+      return;
+    }
+    const target = requests[idx];
+    if (target.status !== "pending") {
+      res.status(409).json({ error: "تمت معالجة هذا الطلب مسبقاً" });
+      return;
+    }
+    if (db.students.some((s) => s.email.trim().toLowerCase() === target.email.trim().toLowerCase())) {
+      res.status(409).json({ error: "يوجد طالب مسجل مسبقاً بهذا البريد الإلكتروني" });
+      return;
+    }
+
+    const gradeLevel = clampStr(req.body?.gradeLevel || target.gradeLevel, 128, "عام");
+    const gradeLevelName = clampStr(
+      req.body?.gradeLevelName !== undefined ? req.body.gradeLevelName : target.gradeLevelName,
+      120
+    );
+    const newStudent: StoredStudent = {
+      id: `student-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      name: target.name,
+      nickname: target.nickname || "",
+      email: target.email.toLowerCase(),
+      passwordHash: hashPassword(crypto.randomBytes(12).toString("hex")),
+      gradeLevel,
+      avatar: DEFAULT_STUDENT_AVATAR,
+      gender: target.gender === "female" ? "female" : "male",
+      birthDate: target.birthDate || "",
+      phoneNumber: target.phoneNumber || "",
+      region: target.region || "",
+      alley: target.alley || "",
+      street: target.street || "",
+      houseNumber: target.houseNumber || "",
+      gamePoints: 0,
+      gameLevel: 1,
+      currentRank: db.students.length + 1,
+      attendancePercentage: 100,
+      absentDaysCount: 0,
+    };
+
+    const updatedReq: StudentRegistrationRequest = {
+      ...target,
+      gradeLevel,
+      gradeLevelName,
+      status: "approved",
+      reviewedByUid: req.session?.sub || "director",
+      reviewedByName: req.session?.name || "المدير العام",
+      approvedStudentId: newStudent.id,
+      updatedAt: new Date().toISOString(),
+    };
+
+    db.students.push(newStudent);
+    requests[idx] = updatedReq;
+    db.registrationRequests = requests;
+    writeDB(db);
+    res.json({
+      message: "تم قبول الطلب وإنشاء حساب الطالب بنجاح",
+      student: stripSecrets(newStudent),
+      request: updatedReq,
+    });
+  });
+
+  app.post("/api/registration-requests/:id/reject", requireAuth, requireRole("director"), (req: AuthedRequest, res) => {
+    const db = readDB();
+    const requests = db.registrationRequests || [];
+    const idx = requests.findIndex((r) => r.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: "طلب التسجيل غير موجود" });
+      return;
+    }
+    const target = requests[idx];
+    if (target.status !== "pending") {
+      res.status(409).json({ error: "تمت معالجة هذا الطلب مسبقاً" });
+      return;
+    }
+
+    const updatedReq: StudentRegistrationRequest = {
+      ...target,
+      status: "rejected",
+      reviewedByUid: req.session?.sub || "director",
+      reviewedByName: req.session?.name || "المدير العام",
+      rejectionReason: clampStr(req.body?.rejectionReason, 300),
+      updatedAt: new Date().toISOString(),
+    };
+    requests[idx] = updatedReq;
+    db.registrationRequests = requests;
+    writeDB(db);
+    res.json({ message: "تم رفض طلب التسجيل", request: updatedReq });
+  });
+
+  app.delete("/api/registration-requests/:id", requireAuth, requireRole("director"), (req, res) => {
+    const db = readDB();
+    db.registrationRequests = (db.registrationRequests || []).filter((r) => r.id !== req.params.id);
+    writeDB(db);
+    res.json({ message: "تم حذف سجل الطلب بنجاح" });
   });
 
   app.post("/api/public/games/submit", (req, res) => {

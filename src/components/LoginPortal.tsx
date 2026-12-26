@@ -14,6 +14,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trophy,
+  UserPlus,
 } from "lucide-react";
 import { SchoolSettings } from "../types";
 import { DEFAULT_SCHOOL_LOGO, sanitizeImageUrl } from "../utils/validation";
@@ -27,6 +28,7 @@ interface LoginPortalProps {
   onPasswordLogin: (email: string, password: string) => Promise<void>;
   onClaimAdmin: (name: string, email: string, password: string) => Promise<void>;
   onOpenPublicGames: () => void;
+  onOpenStudentRegistration: () => void;
 }
 
 export default function LoginPortal({
@@ -38,6 +40,7 @@ export default function LoginPortal({
   onPasswordLogin,
   onClaimAdmin,
   onOpenPublicGames,
+  onOpenStudentRegistration,
 }: LoginPortalProps) {
   const [authTab, setAuthTab] = useState<"google" | "credentials">("google");
   const [email, setEmail] = useState("");
@@ -274,8 +277,14 @@ export default function LoginPortal({
                   aria-hidden="true"
                 />
                 <span className="text-[12px] leading-[18px] font-medium tabular-nums">
-                  {publicChallengesCount > 0
+                  {publicChallengesCount === 1
+                    ? "تتوفر حالياً مسابقة عامة واحدة مفتوحة للمشاركة"
+                    : publicChallengesCount === 2
+                    ? "تتوفر حالياً مسابقتان عامتان مفتوحتان للمشاركة"
+                    : publicChallengesCount > 2 && publicChallengesCount <= 10
                     ? `تتوفر حالياً ${publicChallengesCount} مسابقات عامة مفتوحة للمشاركة`
+                    : publicChallengesCount > 10
+                    ? `تتوفر حالياً ${publicChallengesCount} مسابقة عامة مفتوحة للمشاركة`
                     : "مسابقات وتحديات ثقافية مفتوحة للجميع"}
                 </span>
               </div>
@@ -655,6 +664,26 @@ export default function LoginPortal({
                 </button>
               </form>
             )}
+
+            {/* New Student Self-Registration Entry */}
+            <div className="pt-5 border-t border-[#E4E2DD] flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] leading-[20px] font-medium text-[#1E2A27]">
+                  هل أنت طالب جديد وتود الانضمام للمدرسة؟
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenStudentRegistration}
+                className="inline-flex items-center justify-center gap-2.5 w-full px-5 py-3 rounded-[8px] bg-[#FAF8F3] text-[#0E3B33] border border-[#0E3B33]/35 text-[14px] leading-[20px] font-medium hover:bg-[#0E3B33] hover:text-[#FAF8F3] hover:border-[#0E3B33] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8963E] transition-colors duration-150 cursor-pointer"
+              >
+                <UserPlus className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+                <span>تسجيل طالب جديد</span>
+              </button>
+              <p className="text-[12px] leading-[18px] text-[#5B6B66]">
+                تُرسل استمارة التسجيل مباشرة لإدارة المدرسة للمراجعة والموافقة.
+              </p>
+            </div>
           </div>
         </div>
 
@@ -698,8 +727,14 @@ export default function LoginPortal({
                 aria-hidden="true"
               />
               <span className="text-[12px] leading-[18px] font-medium tabular-nums">
-                {publicChallengesCount > 0
+                {publicChallengesCount === 1
+                  ? "تتوفر حالياً مسابقة عامة واحدة مفتوحة للمشاركة"
+                  : publicChallengesCount === 2
+                  ? "تتوفر حالياً مسابقتان عامتان مفتوحتان للمشاركة"
+                  : publicChallengesCount > 2 && publicChallengesCount <= 10
                   ? `تتوفر حالياً ${publicChallengesCount} مسابقات عامة مفتوحة للمشاركة`
+                  : publicChallengesCount > 10
+                  ? `تتوفر حالياً ${publicChallengesCount} مسابقة عامة مفتوحة للمشاركة`
                   : "مسابقات وتحديات ثقافية مفتوحة للجميع"}
               </span>
             </div>

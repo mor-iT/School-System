@@ -198,6 +198,31 @@ export interface MonthlyChampion {
   };
 }
 
+export interface StudentRegistrationRequest {
+  id: string;
+  name: string;
+  nickname?: string;
+  email: string;
+  gradeLevel: string;
+  gradeLevelName?: string;
+  gender: "male" | "female";
+  birthDate?: string;
+  phoneNumber: string;
+  guardianName?: string;
+  region?: string;
+  alley?: string;
+  street?: string;
+  houseNumber?: string;
+  notes?: string;
+  status: "pending" | "approved" | "rejected";
+  reviewedByName?: string;
+  reviewedByUid?: string;
+  rejectionReason?: string;
+  approvedStudentId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface SchoolData {
   students: Student[];
   teachers: Teacher[];
@@ -215,5 +240,6 @@ export interface SchoolData {
   gamePlayRecords?: GamePlayRecord[];
   publicGameRecords?: GamePlayRecord[];
   monthlyChampions?: MonthlyChampion[];
+  registrationRequests?: StudentRegistrationRequest[];
   _isFromCloud?: boolean;
 }
